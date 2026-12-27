@@ -67,6 +67,12 @@ func TestDetectShell(t *testing.T) {
 		"":              "zsh",
 		"/bin/sh":       "zsh",
 	}
+	if runtime.GOOS == "windows" {
+		cases[""] = "powershell"
+		cases["/bin/sh"] = "powershell"
+	}
+	cases[`C:\Program Files\PowerShell\7\pwsh.exe`] = "powershell"
+	cases["powershell.exe"] = "powershell"
 	for in, want := range cases {
 		if got := DetectShell(in); got != want {
 			t.Errorf("DetectShell(%q) = %q, want %q", in, got, want)

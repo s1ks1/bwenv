@@ -11,7 +11,7 @@ project metadata selects the provider source and activation for one project.
 bwenv config
 ```
 
-Use Up/Down to select a setting. Enter changes the hook or toggles a boolean;
+Use Up/Down to select a setting. Enter/Space cycles choices or toggles a boolean;
 **S** saves. Follow the picker footer for cancel controls. Preferences are stored
 in `$XDG_CONFIG_HOME/bwenv/config.json`, or `~/.config/bwenv/config.json` when that
 variable is unset.
@@ -19,9 +19,12 @@ variable is unset.
 | JSON key | Default | Meaning |
 | --- | --- | --- |
 | `activation_mode` | `"shell"` | Backend for newly initialized projects |
-| `show_emoji` | `true` | Use emoji in messages; disable for text-only terminals |
+| `icon_style` | `"unicode"` | `unicode` text symbols, `emoji`, `nerd` (Codicons), or `none` |
+| `show_emoji` | `true` | Legacy icon preference; `false` still disables icons |
 | `show_direnv_output` | `false` | Show direnv's routine loading/unloading messages |
-| `show_export_summary` | `true` | Show compact summaries for explicit loads and changed values |
+| `theme` | `"nordic"` | Visual palette and border style |
+| `output_detail` | `"detailed"` | `quiet`, `normal`, or `detailed` |
+| `show_export_summary` | `true` | Legacy compatibility setting; `false` still suppresses export summaries, hidden from the TUI |
 
 Equivalent full preference file:
 
@@ -30,11 +33,43 @@ Equivalent full preference file:
   "activation_mode": "shell",
   "show_emoji": true,
   "show_direnv_output": false,
+  "theme": "nordic",
+  "output_detail": "detailed",
+  "icon_style": "unicode",
   "show_export_summary": true
 }
 ```
 
-Mise's automatic source stays quiet regardless of the summary preference. Direnv
+Theme and message volume are independent. Choose `hacker` (green), `bauhaus`
+(primary colors, thick borders), `simple` (neutral), `swiss` (red accents),
+`nordic` (cool blue), or `dracula` (purple/pink). The settings screen previews
+changes live and restores the saved appearance on cancel.
+
+`detailed` is the default: themed help, aligned icons, colored sections, a daily
+workflow and useful context. `normal` shows short results with restrained styling.
+`quiet` removes banners, icons, colors and routine success/progress from command
+reports and help. Interactive choices, keyboard hints, errors and required next
+steps remain visible at every level.
+
+Icon style selects the symbols without changing the amount of information;
+`none` keeps the chosen detail level and theme while removing icons. `unicode`
+works with ordinary terminal fonts. `emoji` uses colorful pictograms throughout
+help, messages and interactive pickers, including search and selection indicators.
+`nerd` uses a single Codicons family and requires a configured
+[Nerd Font](https://www.nerdfonts.com/cheat-sheet); `none` removes decorative icons.
+Without icons, pickers show text for focus and selection states.
+Quiet mode suppresses icons and theming regardless of the saved choices. In the
+settings screen, **Icon style** and **Theme** are marked `inactive in quiet`;
+Enter/Space cannot change them until **Output detail** is `normal` or `detailed`.
+The saved choices stay visible and apply again when leaving quiet, including
+after saving and reopening settings. Inactive options remain reachable to read
+the explanation. The settings preview shows unsaved choices; selecting quiet
+previews plain text.
+
+Older preference files acquire Nordic/detailed defaults only for missing fields.
+Saved `quiet`/`normal` choices and the legacy icon opt-out remain preserved.
+
+Mise's automatic source stays quiet regardless of the detail preference. Direnv
 silencing affects the shell's direnv messages, including other direnv projects;
 review the RC changes produced by setup when that distinction matters.
 
@@ -66,7 +101,7 @@ Do not paste placeholder IDs into a working project. Use init to obtain actual I
 | `project.folder_id` | Stable provider ID; avoids a folder-name lookup |
 | `project.items` | Explicit item IDs; omit or use `[]` to load all items |
 | `activation.mode` | `shell`, `direnv` or `mise` |
-| `activation.disabled` | `true` disables native/mise automatic loading; omitted means enabled |
+| `activation.disabled` | Legacy disable flag, honored until explicit local approval; absence does not grant native/mise trust |
 
 Keep IDs and names aligned if moving a selection. With a stored ID, renaming the
 folder display name is not a way to select a different provider source. Re-run
@@ -92,7 +127,7 @@ project root, so they work from nested directories.
 
 | File | Contains | Guidance |
 | --- | --- | --- |
-| `.bwenv.toml` | Provider references, selection and enable/disable setting | May be committed after reviewing IDs/names and desired team state |
+| `.bwenv.toml` | Provider references, selection and activation mode | May be committed after reviewing IDs/names; each checkout needs local approval |
 | `.envrc` | Direnv activation command, possibly your custom shell code | Keep local by default; review all code before sharing/trusting |
 | `.bwenv.mise.sh` | Generated activation code, no decrypted exports | Regenerate locally or commit only after code review |
 | `mise.toml` | Tool settings and activation reference | Review before sharing; teammates still need local trust/authentication |
@@ -113,7 +148,15 @@ A committed reference is not a credential, but folder names, IDs and variable
 names can still reveal internal context. Never put tokens or decrypted exports
 in `.bwenv.toml`, RC files, `.envrc`, mise scripts or Git.
 
-> [!NOTE]
-> `bwenv disallow` changes `.bwenv.toml` for native/mise projects. If that file is
-> tracked, inspect `git diff` before committing: disabling it may affect teammates.
-> For session-only cleanup, use `bwenv lock` instead.
+## Local approval
+
+`init` approves the chosen source. Native/mise projects created elsewhere or
+upgraded without a local approval record require `bwenv allow`. Review the source
+first; `login` authenticates but never grants approval. Direnv additionally keeps
+its own allow/deny mechanism; legacy direnv projects retain that compatibility.
+
+Approval records live in `$XDG_STATE_HOME/bwenv/approvals`, or
+`~/.local/state/bwenv/approvals`, outside the repository. They bind the canonical
+project path and provider/folder/item selection; copying a checkout or changing
+the selection requires new approval. `disallow` updates local state without
+changing tracked metadata. `lock` pauses only the current shell until login.

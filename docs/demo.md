@@ -8,7 +8,7 @@
 
 The animation uses the actual bwenv binary, native Bash hook and command wrapper
 with the repository's deterministic fake Bitwarden CLI. The project is preconfigured
-with a single test item. It demonstrates entry, authentication, presence checking
+with a single test item and explicit local approval. It demonstrates entry, authentication, presence checking
 and environment restoration; it is not a recording of the interactive setup picker.
 
 ```text
@@ -19,7 +19,6 @@ $ bwenv login
 $ test -n "${API_KEY:-}" && echo "API_KEY is loaded"
 API_KEY is loaded
 $ cd ..
-  [OK] bwenv · Project deactivated · 1 variables restored
 $ test -z "${API_KEY+x}" && echo "API_KEY is cleared"
 API_KEY is cleared
 ```

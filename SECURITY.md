@@ -10,7 +10,8 @@ reproduction using invented credentials. Never send real vault data, exported
 variables, session tokens or raw provider responses. Coordinate disclosure with
 the maintainer before making exploit details public.
 
-The v3 line is under development; native shell and mise integration are experimental.
+The supported release line is v3.x. Native shell and mise integration remain experimental;
+direnv is available as an alternative activation backend.
 The implemented security baseline and outstanding work are documented in
 [docs/security.md](docs/security.md). No response-time or security-audit guarantee
 is implied by this policy.

@@ -29,7 +29,7 @@ func Parse(args []string) (app.Request, error) {
 		return request, nil
 	}
 	command := args[0]
-	aliases := map[string]string{"--help": "help", "-h": "help", "--version": "version", "-v": "version", "load": "export", "clean": "remove", "test": "status", "lock": "logout", "deny": "disallow", "settings": "config", "auth": "login"}
+	aliases := map[string]string{"--help": "help", "-h": "help", "--version": "version", "-v": "version", "load": "export", "clean": "remove", "test": "status", "deny": "disallow", "settings": "config", "auth": "login"}
 	if canonical, ok := aliases[command]; ok {
 		command = canonical
 	}
@@ -47,22 +47,29 @@ func Parse(args []string) (app.Request, error) {
 		flags.StringVar(&items, "items", "", "comma-separated item IDs")
 		if command == "export" {
 			flags.StringVar(&request.Project, "project", "", "project path")
+			flags.StringVar(&request.Shell, "shell", "bash", "shell dialect")
 			flags.BoolVar(&request.Quiet, "quiet", false, "quiet hook output")
 		}
-	case "activate", "deactivate", "refresh", "logout":
+	case "activate", "deactivate", "refresh", "lock", "logout":
 		flags.StringVar(&request.Shell, "shell", "", "shell dialect")
+		if command == "deactivate" {
+			flags.BoolVar(&request.Quiet, "quiet", false, "quiet hook output")
+		}
 	case "root":
 		flags.BoolVar(&request.ShellOnly, "shell-only", false, "native projects only")
 		flags.BoolVar(&request.Fingerprint, "fingerprint", false, "configuration fingerprint")
 	case "migrate":
 		flags.BoolVar(&request.DryRun, "dry-run", false, "preview migration")
-	case "hook", "help", "version", "examples", "allow", "disallow", "remove", "config", "login", "status", "doctor", "login-hint":
+	case "help":
+		flags.BoolVar(&request.All, "all", false, "show advanced commands")
+	case "hook", "version", "examples", "allow", "disallow", "remove", "config", "login", "list", "status", "doctor", "login-hint":
 	default:
 		return request, fmt.Errorf("unknown command %q · run bwenv help", command)
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			request.Command = "help"
+			request.HelpCommand = command
 			return request, nil
 		}
 		return request, err

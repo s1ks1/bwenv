@@ -78,7 +78,8 @@ can indicate provider connectivity or permissions; it is not fixed by repeated e
 
 1. Run `bwenv doctor` inside the affected directory.
 2. Inspect `.bwenv.toml`: provider, folder/vault ID, selected item IDs and backend.
-3. If disabled, use `bwenv allow` or `bwenv login` intentionally to enable it.
+3. If disabled, newly checked out, upgraded without local approval, or changed,
+   review the source and run `bwenv allow`; run `bwenv login` when requested.
 4. Confirm fields are supported: Bitwarden custom fields; 1Password labeled
    non-empty fields except notes/OTP. See [field rules](getting-started.md#field-naming-rules).
 5. Ensure the external direnv/mise hook is loaded and project trust is granted.
@@ -115,7 +116,9 @@ still requires manual review; keep a backup before editing it.
 - Regenerate old artifacts with `bwenv init --activation YOUR_BACKEND`, preserving
   the intended provider/folder/items. Review custom scripts before regeneration.
 - Source the changed RC file or open a new terminal.
-- Turn off **Show Export Summary** for quieter explicit operations if desired.
+- Choose **Output Detail → quiet** in `bwenv config` to hide routine success
+  messages, or **normal** for short explicit results. **detailed** adds context.
+  Choose a theme independently; quiet mode keeps the interactive TUI and errors.
 
 Mise automatic loads should be silent. A login hint once per project entry is
 expected when authentication is unavailable; a success summary after every
@@ -161,12 +164,14 @@ forcing a conversion. See [migration](migration.md) for backup handling.
 
 Lock clears the invoking shell; other terminals and running children retain their
 own environment copies. Removing a local service-account token does not revoke
-it remotely. With `OP_SERVICE_ACCOUNT_TOKEN`, logout removes that token through
-the shell wrapper instead of running `op signout`; supplying the token again is
-required to reuse the service account. If your shell startup config supplies it,+a new terminal will receive it again. A provider lock error still produces shell cleanup through the wrapper,
-but returns a failure so you can investigate the provider operation.
+it remotely. `lock` makes no provider calls; it clears local credentials and
+pauses loading until login. With `OP_SERVICE_ACCOUNT_TOKEN`, supplying the token
+again is required to reuse the service account. If shell startup supplies it,
+a new terminal will receive it again. Deprecated `logout` attempts provider-wide
+locking/signout (except service-account signout); a provider error still produces
+shell cleanup through the wrapper and returns failure.
 
-`disallow` persists disablement for native/mise projects. `remove` deletes the
+`disallow` persists local disablement outside the repository. `remove` deletes the
 project's bwenv artifacts, not the vault's data or shared RC hook. If these commands
 print unset code instead of applying it, activate the wrapper first.
 

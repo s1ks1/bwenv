@@ -1,7 +1,6 @@
 // Package ui — config flow for interactive settings management.
 // This file implements the "bwenv config" command which lets users
-// toggle preferences like emoji display, direnv output visibility,
-// and export summary display.
+// choose an activation hook, theme, output detail and display preferences.
 package ui
 
 import (
@@ -11,10 +10,11 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/s1ks1/bwenv/v3/internal/appearance"
 	"github.com/s1ks1/bwenv/v3/internal/config"
 )
 
-// configOption represents a single toggleable setting in the config TUI.
+// configOption represents a boolean or choice setting in the config TUI.
 type configOption struct {
 	key         string // Internal key for identification.
 	label       string // Display label shown to the user.
@@ -24,9 +24,9 @@ type configOption struct {
 }
 
 // ConfigFlowModel is the Bubble Tea model for the interactive config editor.
-// It displays a list of toggleable settings with descriptions and lets the
-// user flip them on/off with Enter or Space.
+// Enter or Space cycles the selected setting and updates its preview.
 type ConfigFlowModel struct {
+	original  config.Config
 	options   []configOption
 	cursor    int
 	saved     bool
@@ -41,10 +41,10 @@ func NewConfigFlow(cfg config.Config) ConfigFlowModel {
 		{key: "activation_mode", label: "Default Activation Hook", value: cfg.ActivationMode,
 			description: "shell: native, no extra tools (experimental). direnv/mise: require their CLI and shell hook. Applies to new projects; --activation overrides it."},
 		{
-			key:         "show_emoji",
-			label:       "Show Emoji",
-			description: "Display emoji icons in output (disable for cleaner text-only output)",
-			enabled:     cfg.ShowEmoji,
+			key:         "icon_style",
+			label:       "Icon style",
+			description: "unicode: text symbols. emoji: colorful pictograms. nerd: Codicons (requires a Nerd Font). none: no icons. Quiet output always hides decorations.",
+			value:       cfg.Icons(),
 		},
 		{
 			key:         "show_direnv_output",
@@ -52,24 +52,25 @@ func NewConfigFlow(cfg config.Config) ConfigFlowModel {
 			description: "Show direnv loading/unloading messages (hidden by default for cleaner output)",
 			enabled:     cfg.ShowDirenvOutput,
 		},
-		{
-			key:         "show_export_summary",
-			label:       "Show Export Summary",
-			description: "Show a compact summary when secrets change",
-			enabled:     cfg.ShowExportSummary,
-		},
+		{key: "theme", label: "Theme", value: cfg.Theme, description: "Choose a palette. The preview updates immediately; Escape cancels changes."},
+		{key: "output_detail", label: "Output detail", value: cfg.OutputDetail, description: "quiet: essential plain text; pauses theme and icons. normal: short results. detailed (default): extra context. Interactive choices stay visible in every mode."},
 	}
 
 	return ConfigFlowModel{
-		options: options,
-		cursor:  0,
-		width:   60,
+		original: cfg,
+		options:  options,
+		cursor:   0,
+		width:    60,
 	}
 }
 
 // Init is the Bubble Tea initialization function. No initial command is needed.
 func (m ConfigFlowModel) Init() tea.Cmd {
 	return nil
+}
+
+func (m ConfigFlowModel) optionInactive(opt configOption) bool {
+	return (opt.key == "theme" || opt.key == "icon_style") && m.ToConfig().OutputDetail == "quiet"
 }
 
 // Update handles keyboard input for the config flow.
@@ -98,7 +99,7 @@ func (m ConfigFlowModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		// Toggle the current option.
 		case key.Matches(msg, key.NewBinding(key.WithKeys("enter", " "))):
-			if m.cursor >= 0 && m.cursor < len(m.options) {
+			if m.cursor >= 0 && m.cursor < len(m.options) && !m.optionInactive(m.options[m.cursor]) {
 				if m.options[m.cursor].key == "activation_mode" {
 					switch m.options[m.cursor].value {
 					case "shell":
@@ -108,13 +109,28 @@ func (m ConfigFlowModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					default:
 						m.options[m.cursor].value = "shell"
 					}
+				} else if m.options[m.cursor].key == "theme" || m.options[m.cursor].key == "output_detail" || m.options[m.cursor].key == "icon_style" {
+					choices := appearance.Names
+					if m.options[m.cursor].key == "output_detail" {
+						choices = appearance.Details
+					}
+					if m.options[m.cursor].key == "icon_style" {
+						choices = appearance.IconStyles
+					}
+					for i, value := range choices {
+						if value == m.options[m.cursor].value {
+							m.options[m.cursor].value = choices[(i+1)%len(choices)]
+							break
+						}
+					}
+					ApplyTheme(m.ToConfig().Theme)
 				} else {
 					m.options[m.cursor].enabled = !m.options[m.cursor].enabled
 				}
 			}
 
 		// Save and exit.
-		case key.Matches(msg, key.NewBinding(key.WithKeys("s", "ctrl+s"))):
+		case key.Matches(msg, key.NewBinding(key.WithKeys("s", "S", "ctrl+s"))):
 			m.saved = true
 			return m, tea.Quit
 
@@ -131,6 +147,7 @@ func (m ConfigFlowModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // View renders the config editor UI.
 func (m ConfigFlowModel) View() string {
 	var b strings.Builder
+	cfg := m.ToConfig()
 
 	// Title.
 	title := lipgloss.NewStyle().
@@ -144,7 +161,7 @@ func (m ConfigFlowModel) View() string {
 	subtitle := lipgloss.NewStyle().
 		Foreground(ColorMuted).
 		Italic(true).
-		Render("  Toggle options with Enter or Space, save with S")
+		Render("  Enter/Space changes active options; S saves")
 
 	b.WriteString(subtitle)
 	b.WriteString("\n\n")
@@ -152,10 +169,17 @@ func (m ConfigFlowModel) View() string {
 	// Render each option.
 	for i, opt := range m.options {
 		isSelected := i == m.cursor
+		inactive := m.optionInactive(opt)
+		if inactive {
+			opt.label += " (inactive in quiet)"
+			opt.description = "Inactive while Output detail is quiet. Your choice is kept; select normal or detailed to use it again."
+		}
 
 		// Toggle indicator.
 		var toggle string
-		if opt.key == "activation_mode" {
+		if inactive {
+			toggle = Description.Render("[" + opt.value + "]")
+		} else if opt.value != "" {
 			toggle = lipgloss.NewStyle().Foreground(ColorPrimary).Bold(true).Render("[" + opt.value + "]")
 		} else if opt.enabled {
 			toggle = lipgloss.NewStyle().
@@ -170,19 +194,27 @@ func (m ConfigFlowModel) View() string {
 		}
 
 		if isSelected {
-			// Selected option — arrow indicator, bold name.
+			// Keep focus after the label so icon changes cannot shift settings.
 			name := lipgloss.NewStyle().
 				Bold(true).
 				Foreground(ColorPrimary).
 				Render(opt.label)
+			if inactive {
+				name = Description.Render(opt.label)
+			}
 
-			b.WriteString(fmt.Sprintf("  %s %s  %s\n", Arrow, toggle, name))
+			focus := cfg.Icon("arrow")
+			if focus == "" {
+				focus = "(current)"
+			}
+			b.WriteString(fmt.Sprintf("  %s  %s  %s\n", toggle, name, Prompt.Render(focus)))
 
 			// Show description for the selected item.
 			desc := lipgloss.NewStyle().
 				Foreground(ColorMuted).
 				Italic(true).
-				PaddingLeft(6).
+				Width(max(20, min(m.width-8, 70))).
+				PaddingLeft(2).
 				Render(opt.description)
 			b.WriteString(fmt.Sprintf("      %s\n", desc))
 		} else {
@@ -190,8 +222,11 @@ func (m ConfigFlowModel) View() string {
 			name := lipgloss.NewStyle().
 				Foreground(lipgloss.AdaptiveColor{Light: "#374151", Dark: "#D1D5DB"}).
 				Render(opt.label)
+			if inactive {
+				name = Description.Render(opt.label)
+			}
 
-			b.WriteString(fmt.Sprintf("    %s  %s\n", toggle, name))
+			b.WriteString(fmt.Sprintf("  %s  %s\n", toggle, name))
 		}
 
 		// Spacing between items.
@@ -200,9 +235,25 @@ func (m ConfigFlowModel) View() string {
 		}
 	}
 
-	// Help bar.
-	b.WriteString("\n\n")
-	b.WriteString(helpBar("↑/↓", "navigate", "enter", "toggle", "s", "save", "esc", "cancel"))
+	// Preview uses the unsaved preferences, without changing persistent config.
+	marker := cfg.Icon("success")
+	if marker != "" {
+		marker += " "
+	}
+	preview := "Preview\nOnly errors and next steps; no color, icons or routine confirmations"
+	if cfg.OutputDetail != "quiet" {
+		preview = Subtitle.Render("Preview") + "\n" + SuccessText.Render(marker+"3 variables loaded")
+		if cfg.OutputDetail == "detailed" {
+			preview += "\n" + Description.Render("Bitwarden / Example · API_KEY, DB_URL, PORT")
+		}
+		preview = StatusBox.Render(preview)
+	}
+	b.WriteString("\n" + preview + "\n\n")
+	if m.cursor >= 0 && m.cursor < len(m.options) && m.optionInactive(m.options[m.cursor]) {
+		b.WriteString(helpBar("up/down", "navigate", "s", "save", "esc", "cancel"))
+	} else {
+		b.WriteString(helpBar("up/down", "navigate", "enter", "toggle", "s", "save", "esc", "cancel"))
+	}
 
 	return b.String()
 }
@@ -219,17 +270,20 @@ func (m ConfigFlowModel) Cancelled() bool {
 
 // ToConfig converts the current option states back into a Config struct.
 func (m ConfigFlowModel) ToConfig() config.Config {
-	cfg := config.DefaultConfig()
+	cfg := m.original
 	for _, opt := range m.options {
 		switch opt.key {
 		case "activation_mode":
 			cfg.ActivationMode = opt.value
-		case "show_emoji":
-			cfg.ShowEmoji = opt.enabled
+		case "icon_style":
+			cfg.IconStyle = opt.value
+			cfg.ShowEmoji = opt.value != "none"
 		case "show_direnv_output":
 			cfg.ShowDirenvOutput = opt.enabled
-		case "show_export_summary":
-			cfg.ShowExportSummary = opt.enabled
+		case "theme":
+			cfg.Theme = opt.value
+		case "output_detail":
+			cfg.OutputDetail = opt.value
 		}
 	}
 	return cfg
@@ -247,8 +301,11 @@ func RunConfigFlow(version string) error {
 		cfg = config.DefaultConfig()
 	}
 
+	ApplyTheme(cfg.Theme)
+	defer func() { current, _ := config.Load(); ApplyTheme(current.Theme) }()
+
 	// Show config file location.
-	if path, pathErr := config.ConfigPath(); pathErr == nil {
+	if path, pathErr := config.ConfigPath(); pathErr == nil && config.Detailed() {
 		PrintInfo(fmt.Sprintf("Config file: %s", path))
 	}
 	fmt.Println()
@@ -281,7 +338,9 @@ func RunConfigFlow(version string) error {
 		fmt.Println()
 
 		// Show a summary of what was set.
-		printConfigSummary(newCfg)
+		if config.Detailed() {
+			printConfigSummary(newCfg)
+		}
 
 		return nil
 	}
@@ -296,9 +355,10 @@ func RunConfigFlow(version string) error {
 func printConfigSummary(cfg config.Config) {
 	PrintKeyValue("Default Hook", cfg.ActivationMode+" (new projects)")
 
-	PrintKeyValue("Show Emoji", OnOff(cfg.ShowEmoji))
+	PrintKeyValue("Icon style", cfg.Icons())
 	PrintKeyValue("Direnv Output", OnOff(cfg.ShowDirenvOutput))
-	PrintKeyValue("Export Summary", OnOff(cfg.ShowExportSummary))
+	PrintKeyValue("Theme", cfg.Theme)
+	PrintKeyValue("Output detail", cfg.OutputDetail)
 	fmt.Println()
 
 	hint := lipgloss.NewStyle().

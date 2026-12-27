@@ -9,6 +9,7 @@ import (
 
 	"github.com/s1ks1/bwenv/v3/internal/activation"
 	"github.com/s1ks1/bwenv/v3/internal/project"
+	runshell "github.com/s1ks1/bwenv/v3/internal/shell"
 )
 
 func TestActivatorBasics(t *testing.T) {
@@ -34,6 +35,51 @@ func TestActivatorBasics(t *testing.T) {
 	got, err := activation.Get("shell")
 	if err != nil || got.Name() != "shell" {
 		t.Fatalf("shell backend not registered: %v", err)
+	}
+}
+
+func TestPowerShellProfileInstallAndUpgrade(t *testing.T) {
+	t.Setenv("_BWENV_SHELL", "powershell")
+	rc := filepath.Join(t.TempDir(), "Documents žć", "PowerShell", "profile.ps1")
+	t.Setenv("_BWENV_PROFILE", rc)
+	chdir(t, t.TempDir())
+	if _, _, err := runshell.InstallWrapper(); err != nil {
+		t.Fatal(err)
+	}
+	a := &Activator{}
+	cfg := activation.Config{ProviderSlug: "bitwarden", FolderName: "Team", FolderID: "folder-1"}
+	if err := a.Install(cfg); err != nil {
+		t.Fatal(err)
+	}
+	text, err := runshell.ReadRCText(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(text), "function global:bwenv {") != 1 {
+		t.Fatal("standalone wrapper duplicated")
+	}
+	// Simulate an older generated hook with unrelated content around it.
+	old := "# custom theme žć\n" + strings.Replace(string(text), "# bwenv root returns", "# old bwenv root returns", 1) + "# trailing user configuration\n"
+	if err := runshell.WriteRCText(rc, []byte(old)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Install(cfg); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := os.ReadFile(rc)
+	if err := a.Install(cfg); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := os.ReadFile(rc)
+	if string(first) != string(second) {
+		t.Fatal("repeat installation modified profile")
+	}
+	text, _ = runshell.ReadRCText(rc)
+	if strings.Count(string(text), hookMarker) != 1 || !strings.Contains(string(text), "# custom theme žć") || !strings.Contains(string(text), "# trailing user configuration") || strings.Contains(string(text), "# old bwenv") {
+		t.Fatal("upgrade lost custom content or retained old hook")
+	}
+	if !a.Detect().Configured {
+		t.Fatal("PowerShell hook not detected")
 	}
 }
 

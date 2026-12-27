@@ -1,8 +1,10 @@
 package shell
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -24,16 +26,34 @@ func ShortenHomePath(path string) string {
 	return path
 }
 
-// DetectRC returns the path to the user's primary shell RC file, derived from
-// the SHELL environment variable.
+// DetectRC returns the current integration's profile, falling back to SHELL.
+// PowerShell reports its actual host profile through the wrapper context.
 func DetectRC() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("could not determine home directory: %w", err)
 	}
 
-	shellName := filepath.Base(os.Getenv("SHELL"))
+	shellName := CurrentName()
 	switch shellName {
+	case "powershell", "pwsh", "pwsh.exe", "powershell.exe":
+		if profile := os.Getenv("_BWENV_PROFILE"); filepath.IsAbs(profile) {
+			return profile, nil
+		}
+		// Before the wrapper is loaded, ask PowerShell for its profile instead
+		// of assuming Documents lives under HOME (OneDrive/redirection).
+		command := "pwsh"
+		if runtime.GOOS == "windows" {
+			command = "powershell.exe"
+		}
+		out, err := exec.Command(command, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($PROFILE)))").Output()
+		if err == nil {
+			decoded, decodeErr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(out)))
+			if decodeErr == nil && filepath.IsAbs(string(decoded)) {
+				return string(decoded), nil
+			}
+		}
+		return "", fmt.Errorf("could not locate PowerShell profile; load 'bwenv hook powershell | Out-String | Invoke-Expression' first")
 	case "zsh":
 		return filepath.Join(home, ".zshrc"), nil
 	case "bash":

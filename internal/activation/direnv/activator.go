@@ -1,6 +1,8 @@
 package direnv
 
 import (
+	"errors"
+	"github.com/s1ks1/bwenv/v3/internal/project"
 	"os"
 	"os/exec"
 
@@ -63,10 +65,26 @@ func (a *Activator) Resolve() (activation.Source, error) {
 }
 
 // Approve runs "direnv allow" for the current project.
-func (a *Activator) Approve() error { return Allow() }
+func (a *Activator) Approve() error {
+	if err := Allow(); err != nil {
+		return err
+	}
+	if _, err := os.Stat(".bwenv.toml"); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return project.SetApproval(".bwenv.toml", true)
+}
 
 // Unapprove runs "direnv deny" for the current project.
-func (a *Activator) Unapprove() error { return Disallow() }
+func (a *Activator) Unapprove() error {
+	if err := Disallow(); err != nil {
+		return err
+	}
+	if _, err := os.Stat(".bwenv.toml"); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return project.SetApproval(".bwenv.toml", false)
+}
 
 // Reload asks direnv to reload the current project's environment.
 func (a *Activator) Reload() error { return Reload() }

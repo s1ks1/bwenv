@@ -1,6 +1,6 @@
 // Package config manages persistent user preferences for bwenv.
 // Settings are stored in a JSON file at ~/.config/bwenv/config.json
-// and control UI behavior like emoji display and direnv output visibility.
+// and control UI behavior like icon style and direnv output visibility.
 package config
 
 import (
@@ -9,17 +9,20 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/s1ks1/bwenv/v3/internal/appearance"
 )
 
 // Config holds all user-configurable preferences for bwenv.
 // These settings are persisted to disk and loaded on every invocation.
 type Config struct {
+	Theme        string `json:"theme"`
+	OutputDetail string `json:"output_detail"`
+	IconStyle    string `json:"icon_style"`
 	// ActivationMode is the default hook for new projects.
 	ActivationMode string `json:"activation_mode"`
 
-	// ShowEmoji controls whether emoji characters are displayed in output.
-	// When false, emoji are replaced with plain-text equivalents.
-	// Default: true
+	// ShowEmoji preserves the legacy icon preference. False disables icons.
 	ShowEmoji bool `json:"show_emoji"`
 
 	// ShowDirenvOutput controls whether direnv loading/unloading messages
@@ -28,9 +31,8 @@ type Config struct {
 	// Default: false
 	ShowDirenvOutput bool `json:"show_direnv_output"`
 
-	// ShowExportSummary controls whether the boxed summary is printed to
-	// stderr every time direnv loads the .envrc (on every cd into the project).
-	// Default: true
+	// ShowExportSummary preserves the legacy summary preference. OutputDetail
+	// determines when summaries appear; automatic normal exports stay silent.
 	ShowExportSummary bool `json:"show_export_summary"`
 }
 
@@ -38,6 +40,9 @@ type Config struct {
 func DefaultConfig() Config {
 	return Config{
 		ActivationMode:    "shell",
+		Theme:             "nordic",
+		OutputDetail:      "detailed",
+		IconStyle:         "unicode",
 		ShowEmoji:         true,
 		ShowDirenvOutput:  false,
 		ShowExportSummary: true,
@@ -121,6 +126,15 @@ func Load() (Config, error) {
 // Save writes the config to disk, creating the config directory if needed.
 // It also invalidates the cache so the next Load() reads from disk.
 func Save(cfg Config) error {
+	if cfg.Theme == "" {
+		cfg.Theme = "nordic"
+	}
+	if cfg.OutputDetail == "" {
+		cfg.OutputDetail = "detailed"
+	}
+	if cfg.IconStyle == "" {
+		cfg.IconStyle = "unicode"
+	}
 	if cfg.ActivationMode == "" {
 		cfg.ActivationMode = "shell"
 	}
@@ -186,18 +200,16 @@ func Invalidate() {
 	cached = nil
 }
 
-// Emoji returns the emoji string if ShowEmoji is true in the current config,
-// otherwise returns the provided fallback string. This is a convenience helper
-// so callers don't need to load the config themselves for every emoji.
-func Emoji(emoji string, fallback string) string {
-	cfg, _ := Load()
-	if cfg.ShowEmoji {
-		return emoji
-	}
-	return fallback
-}
-
 func (cfg Config) Validate() error {
+	if !appearance.Contains(appearance.Names, cfg.Theme) {
+		return fmt.Errorf("invalid theme %q", cfg.Theme)
+	}
+	if !appearance.Contains(appearance.Details, cfg.OutputDetail) {
+		return fmt.Errorf("invalid output_detail %q; choose quiet, normal, or detailed", cfg.OutputDetail)
+	}
+	if cfg.IconStyle != "" && !appearance.Contains(appearance.IconStyles, cfg.IconStyle) {
+		return fmt.Errorf("invalid icon_style %q; choose unicode, emoji, nerd, or none", cfg.IconStyle)
+	}
 	switch cfg.ActivationMode {
 	case "shell", "direnv", "mise":
 		return nil
@@ -205,3 +217,28 @@ func (cfg Config) Validate() error {
 		return fmt.Errorf("invalid activation_mode %q; choose shell, direnv, or mise", cfg.ActivationMode)
 	}
 }
+
+// Detailed enables extra context without changing the visual theme.
+func Detailed() bool { cfg, _ := Load(); return cfg.OutputDetail == "detailed" }
+func Quiet() bool    { cfg, _ := Load(); return cfg.OutputDetail == "quiet" }
+
+// Icons returns the selected icon family, retaining legacy opt-out preferences.
+func (cfg Config) Icons() string {
+	if !cfg.ShowEmoji || cfg.IconStyle == "none" {
+		return "none"
+	}
+	if cfg.IconStyle == "" {
+		return "unicode"
+	}
+	return cfg.IconStyle
+}
+
+// Icon resolves a semantic icon and removes decoration in quiet output.
+func (cfg Config) Icon(name string) string {
+	if cfg.OutputDetail == "quiet" {
+		return ""
+	}
+	return appearance.Icon(cfg.Icons(), name)
+}
+
+func Icon(name string) string { cfg, _ := Load(); return cfg.Icon(name) }

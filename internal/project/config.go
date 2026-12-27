@@ -37,9 +37,8 @@ type Activation struct {
 	Disabled bool   `toml:"disabled,omitempty"`
 }
 
-// SetDisabled persists explicit approval for native/mise projects. An absent
-// disabled field keeps existing projects enabled; ordinary directory exits do
-// not change this setting.
+// SetDisabled updates the legacy flag. Runtime commands use local SetApproval
+// so allowing or denying a project does not change repository files.
 func SetDisabled(path string, disabled bool) error {
 	cfg, err := Load(path)
 	if err != nil {

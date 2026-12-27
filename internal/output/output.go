@@ -6,16 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/s1ks1/bwenv/v3/internal/appearance"
 	"github.com/s1ks1/bwenv/v3/internal/config"
 	"github.com/s1ks1/bwenv/v3/internal/provider"
 )
 
-func Success(message string) { print("✅", "[OK]", "#16A34A", "#4ADE80", message) }
-func Warning(message string) { print("⚠️", "[!]", "#CA8A04", "#FACC15", message) }
-func Info(message string)    { print("ℹ️", "[i]", "#6B7280", "#9CA3AF", message) }
+func Success(message string) {
+	if config.Quiet() {
+		return
+	}
+	print("success", message)
+}
+func Warning(message string) { print("warning", message) }
+func Info(message string)    { print("info", message) }
 func Error(label string, err error) {
 	message := label
 	if err != nil {
@@ -32,12 +37,38 @@ func Error(label string, err error) {
 		}
 		message += ": " + detail
 	}
-	print("❌", "[X]", "#DC2626", "#F87171", message)
+	print("error", message)
 }
 
-func print(emoji, fallback, light, dark, message string) {
+func print(kind, message string) {
 	// Keep subprocess errors and user-provided names on one readable line.
-	message = strings.Join(strings.Fields(message), " ")
-	style := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: light, Dark: dark})
-	fmt.Fprintf(os.Stderr, "  %s %s\n", style.Render(config.Emoji(emoji, fallback)), style.Render("bwenv · "+message))
+	message = appearance.SafeText(message)
+	cfg, _ := config.Load()
+	if cfg.OutputDetail == "quiet" {
+		fmt.Fprintln(os.Stderr, "bwenv: "+message)
+		return
+	}
+	p := appearance.Theme(cfg.Theme)
+	c := p.Muted
+	switch kind {
+	case "success":
+		c = p.Success
+	case "warning":
+		c = p.Warning
+	case "error":
+		c = p.Error
+	}
+	style := lipgloss.NewStyle().Foreground(c)
+	prefix := ""
+	if icon := cfg.Icon(kind); icon != "" {
+		prefix = style.Render(icon) + " "
+	}
+	fmt.Fprintf(os.Stderr, "  %s%s\n", prefix, style.Render("bwenv · "+message))
+}
+
+// Detail displays optional context only when requested.
+func Detail(message string) {
+	if config.Detailed() {
+		Info(message)
+	}
 }

@@ -29,6 +29,7 @@ func TestActivationIntegration(t *testing.T) {
 		}
 	}
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	bin := t.TempDir()
 	for target, source := range map[string]string{"bwenv": "./cmd/bwenv", "bw": "./tests/fixtures/fakecli"} {
 		if output, err := exec.Command("go", "build", "-o", filepath.Join(bin, target), source).CombinedOutput(); err != nil {
@@ -45,6 +46,9 @@ func TestActivationIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := project.Write(filepath.Join(dir, ".bwenv.toml"), project.Config{Version: 1, Provider: "bitwarden", Project: project.Metadata{FolderName: "Fixture", FolderID: "folder-1", Items: []string{item}}, Activation: project.Activation{Mode: "shell"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := project.SetApproval(dir, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -139,6 +143,126 @@ exit 0`
 			}
 		})
 	}
+	t.Run("list and help through installed wrappers", func(t *testing.T) {
+		for _, detail := range []string{"quiet", "normal", "detailed"} {
+			for _, name := range []string{"bash", "zsh", "fish"} {
+				t.Run(name+"/"+detail, func(t *testing.T) {
+					path, err := exec.LookPath(name)
+					if err != nil {
+						t.Skip(name + " unavailable")
+					}
+					home := t.TempDir()
+					t.Setenv("HOME", home)
+					t.Setenv("USERPROFILE", home)
+					t.Setenv("SHELL", path)
+					if _, _, err := runshell.InstallWrapper(); err != nil {
+						t.Fatal(err)
+					}
+					rc, err := runshell.DetectRC()
+					if err != nil {
+						t.Fatal(err)
+					}
+					log := filepath.Join(t.TempDir(), "calls.log")
+					script := `set -e
+export PATH="$_BWENV_TEST_PATH"
+unset _BWENV_ACTIVE _BWENV_STATE _BWENV_LOCKED DB_URL
+source "$1"
+eval "$(command bwenv hook "$2")"
+cd "$3/nested"
+_bwenv_prompt_hook
+[ "$(bwenv list)" = API_KEY ]
+before=$(wc -l < "$BWENV_FAKE_LOG")
+[ "$(bwenv list)" = API_KEY ]
+for subcommand in export lock login refresh deactivate; do
+  help=$(bwenv "$subcommand" --help)
+  case "$help" in "Usage: bwenv $subcommand"*) ;; *) exit 21 ;; esac
+done
+[ "$API_KEY" = fake-secret-value ]
+[ "$BW_SESSION" = fixture-session ]
+[ "${_BWENV_LOCKED+x}" != x ]
+[ "$(wc -l < "$BWENV_FAKE_LOG")" = "$before" ]
+cd "$4"
+_bwenv_prompt_hook
+[ "$(bwenv list)" = DB_URL ]
+cd "$5"
+_bwenv_prompt_hook
+if bwenv list > "$6" 2>/dev/null; then exit 22; fi
+[ ! -s "$6" ]
+[ "$API_KEY" = original ]
+[ "${DB_URL+x}" != x ]`
+					if name == "fish" {
+						script = `set -gx PATH (string split : "$_BWENV_TEST_PATH")
+set -e _BWENV_ACTIVE _BWENV_STATE _BWENV_LOCKED DB_URL
+source "$argv[1]"
+command bwenv hook fish | source
+cd "$argv[3]/nested"
+_bwenv_prompt_hook
+test "$(bwenv list)" = API_KEY; or exit 1
+set -l before (wc -l < "$BWENV_FAKE_LOG")
+test "$(bwenv list)" = API_KEY; or exit 2
+for subcommand in export lock login refresh deactivate
+  set -l help "$(bwenv $subcommand --help)"
+  string match -q "Usage: bwenv $subcommand*" -- "$help"; or exit 21
+end
+test "$API_KEY" = fake-secret-value; or exit 3
+test "$BW_SESSION" = fixture-session; or exit 4
+set -q _BWENV_LOCKED; and exit 5
+test (wc -l < "$BWENV_FAKE_LOG") = "$before"; or exit 6
+cd "$argv[4]"
+_bwenv_prompt_hook
+test "$(bwenv list)" = DB_URL; or exit 7
+cd "$argv[5]"
+_bwenv_prompt_hook
+if bwenv list > "$argv[6]" 2>/dev/null
+  exit 22
+end
+test ! -s "$argv[6]"; or exit 8
+test "$API_KEY" = original; or exit 9
+set -q DB_URL; and exit 10
+exit 0`
+					}
+					args := []string{"-c", script}
+					if name != "fish" {
+						args = append(args, name)
+					}
+					args = append(args, rc, name, first, second, base, filepath.Join(t.TempDir(), "names.txt"))
+					configHome := t.TempDir()
+					if err := os.MkdirAll(filepath.Join(configHome, "bwenv"), 0755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(configHome, "bwenv", "config.json"), []byte(`{"output_detail":"`+detail+`"}`), 0600); err != nil {
+						t.Fatal(err)
+					}
+					cmd := exec.Command(path, args...)
+					cmd.Env = append(os.Environ(), "_BWENV_TEST_PATH="+bin+":"+os.Getenv("PATH"), "BW_SESSION=fixture-session", "XDG_CONFIG_HOME="+configHome, "ZDOTDIR="+home, "API_KEY=original", "BWENV_FAKE_LOG="+log)
+					output, err := cmd.CombinedOutput()
+					if err != nil {
+						t.Fatalf("list/help workflow: %v\n%s", err, output)
+					}
+					if detail == "detailed" {
+						lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+						if len(lines) != 2 {
+							t.Fatalf("expected one summary per project load: %s", output)
+						}
+						for _, line := range lines {
+							if !strings.Contains(line, "1 variable loaded") || strings.Contains(line, "fake-secret-value") {
+								t.Fatalf("unexpected detailed summary: %s", output)
+							}
+						}
+					} else if len(bytes.TrimSpace(output)) != 0 {
+						t.Fatalf("automatic %s workflow produced unnecessary output: %s", detail, output)
+					}
+					calls, err := os.ReadFile(log)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if strings.Count(string(calls), "list items") != 2 {
+						t.Fatalf("list/help must not fetch secrets: %s", calls)
+					}
+				})
+			}
+		}
+	})
 	t.Run("1password selection change in same directory", func(t *testing.T) {
 		for _, name := range []string{"bash", "zsh", "fish"} {
 			t.Run(name, func(t *testing.T) {
@@ -149,6 +273,9 @@ exit 0`
 				root := t.TempDir()
 				cfg := project.Config{Version: 1, Provider: "1password", Project: project.Metadata{FolderName: "Fixture", FolderID: "vault-1", Items: []string{"item-1"}}, Activation: project.Activation{Mode: "shell"}}
 				if err := project.Write(filepath.Join(root, ".bwenv.toml"), cfg); err != nil {
+					t.Fatal(err)
+				}
+				if err := project.SetApproval(root, true); err != nil {
 					t.Fatal(err)
 				}
 				cfg.Project.Items = []string{"item-2"}
@@ -164,6 +291,9 @@ _bwenv_prompt_hook
 [ "$API_KEY" = fake-secret-value ]
 [ "$OLD_ONLY" = old-only-value ]
 cp next.toml .bwenv.toml
+_bwenv_prompt_hook
+[ "$API_KEY" = original ]
+eval "$(command bwenv allow)"
 _bwenv_prompt_hook
 [ "$API_KEY" = new-note-value ]
 [ "${OLD_ONLY+x}" != x ]
@@ -182,6 +312,9 @@ _bwenv_prompt_hook
 test "$API_KEY" = fake-secret-value; or exit 1
 test "$OLD_ONLY" = old-only-value; or exit 2
 cp next.toml .bwenv.toml
+_bwenv_prompt_hook
+test "$API_KEY" = original; or exit 9
+command bwenv allow | source
 _bwenv_prompt_hook
 test "$API_KEY" = new-note-value; or exit 3
 set -q OLD_ONLY; and exit 4
@@ -265,6 +398,9 @@ bwenv logout
 					if err := project.Write(filepath.Join(root, ".bwenv.toml"), cfg); err != nil {
 						t.Fatal(err)
 					}
+					if err := project.SetApproval(root, true); err != nil {
+						t.Fatal(err)
+					}
 					t.Setenv("HOME", home)
 					t.Setenv("USERPROFILE", home)
 					t.Setenv("SHELL", path)
@@ -282,7 +418,7 @@ _bwenv_prompt_hook
 [ "$API_KEY" = fake-secret-value ]
 bwenv disallow
 [ "$API_KEY" = original ]
-bwenv refresh
+if bwenv refresh; then exit 12; fi
 [ "$API_KEY" = original ]
 _bwenv_prompt_hook
 cd ..
@@ -295,6 +431,10 @@ _bwenv_prompt_hook
 bwenv lock
 [ "$API_KEY" = original ]
 bwenv allow
+[ "$API_KEY" = original ]
+_bwenv_prompt_hook
+[ "$API_KEY" = original ]
+bwenv login
 [ "$API_KEY" = fake-secret-value ]
 _bwenv_prompt_hook
 export OP_SESSION_fixture=fixture-token OP_SERVICE_ACCOUNT_TOKEN=fixture-token
@@ -379,6 +519,9 @@ bwenv login
 		if err := project.Write(filepath.Join(root, ".bwenv.toml"), cfg); err != nil {
 			t.Fatal(err)
 		}
+		if err := project.SetApproval(root, true); err != nil {
+			t.Fatal(err)
+		}
 		t.Setenv("HOME", home)
 		t.Setenv("USERPROFILE", home)
 		t.Setenv("SHELL", "/bin/bash")
@@ -428,6 +571,7 @@ bwenv remove
 export PATH="$_BWENV_TEST_PATH"
 source "$1/.bashrc"
 unset BW_SESSION API_KEY
+bwenv allow
 bwenv login
 eval "$(direnv export bash)"
 [ "$API_KEY" = fake-secret-value ]
@@ -464,7 +608,7 @@ eval "$(direnv export bash)"
 		if _, _, err := runshell.InstallWrapper(); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"login", "allow"} {
+		for _, name := range []string{"allow"} {
 			direct := exec.Command(filepath.Join(bin, "bwenv"), name)
 			direct.Env = append(os.Environ(), "PATH="+fakeDir+":"+bin+":"+os.Getenv("PATH"), "BW_SESSION=fixture-session", "XDG_CONFIG_HOME="+t.TempDir())
 			var stdout, stderr bytes.Buffer
@@ -486,6 +630,9 @@ eval "$(direnv export bash)"
 			t.Fatal(err)
 		}
 		if err := backend.Install(activation.Config{ProviderSlug: "bitwarden", FolderName: "Fixture", FolderID: "folder-1", ItemIDs: []string{"item-1"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := backend.Approve(); err != nil {
 			t.Fatal(err)
 		}
 		root, _ := os.Getwd()
@@ -557,7 +704,8 @@ source .bwenv.mise.sh
 [ "${API_KEY+x}" != x ]
 [ "${_BWENV_LOGIN_REQUIRED+x}" != x ]
 [ "$(wc -l < "$BWENV_FAKE_LOG")" = "$before" ]
-bwenv login
+if bwenv login; then exit 13; fi
+bwenv allow
 [ "$API_KEY" = fake-secret-value ]
 bwenv lock
 [ "${API_KEY+x}" != x ]

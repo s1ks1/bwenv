@@ -175,9 +175,9 @@ func (a *Activator) Resolve() (activation.Source, error) {
 	return activation.ResolveFromProjectConfig()
 }
 
-// Approval is stored in canonical metadata; mise keeps managing its shell hook.
-func (a *Activator) Approve() error   { return project.SetDisabled(".bwenv.toml", false) }
-func (a *Activator) Unapprove() error { return project.SetDisabled(".bwenv.toml", true) }
+// Approval is local machine state; mise keeps managing its shell hook and trust.
+func (a *Activator) Approve() error   { return project.SetApproval(".bwenv.toml", true) }
+func (a *Activator) Unapprove() error { return project.SetApproval(".bwenv.toml", false) }
 
 // Reload removes legacy plaintext caches. The generated script always fetches
 // into memory; a future warm cache belongs in the optional secure agent.

@@ -413,3 +413,33 @@ func TestItemErrorsNeverRenderSecretPayloadsOrRunnerText(t *testing.T) {
 		}
 	}
 }
+
+func TestWholeVaultFailureDoesNotReturnPartialSecrets(t *testing.T) {
+	for _, failure := range []string{"fetch", "decode"} {
+		t.Run(failure, func(t *testing.T) {
+			runner := &opStubRunner{stdout: map[string]string{
+				"":       `[{"id":"item-1"},{"id":"item-2"}]`,
+				"item-1": `{"fields":[{"label":"API_KEY","value":"fixture-secret","type":"CONCEALED"}]}`,
+				"item-2": `invalid fixture payload`,
+			}}
+			if failure == "fetch" {
+				runner.errs = map[string]error{"item-2": errors.New("private-provider-payload")}
+			}
+			var warnings bytes.Buffer
+			o := &OnePassword{Runner: runner, Warnings: &warnings}
+			secrets, err := o.GetSecrets(context.Background(), "sess", provider.Folder{ID: "v1"})
+			if err == nil || secrets != nil {
+				t.Fatalf("incomplete vault must fail without secrets: %v / %v", secrets, err)
+			}
+			if !strings.Contains(err.Error(), "no secrets loaded") {
+				t.Fatalf("unclear failure: %v", err)
+			}
+			combined := err.Error() + warnings.String()
+			for _, private := range []string{"fixture-secret", "private-provider-payload", "invalid fixture payload"} {
+				if strings.Contains(combined, private) {
+					t.Fatalf("provider payload leaked: %s", private)
+				}
+			}
+		})
+	}
+}

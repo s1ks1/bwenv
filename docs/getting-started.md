@@ -26,7 +26,8 @@ Create a dedicated folder/vault named `bwenv-demo`, then add an item with these 
 bwenv reads named custom fields, including hidden fields. Standard Bitwarden
 username/password fields are not exported automatically; add explicitly named
 custom fields for values your application needs. Empty named custom fields can
-produce empty environment values.
+produce empty environment values. PowerShell requires 7.5+ to retain empty
+values; earlier versions reject such a selection before applying it.
 
 If you added items through another client after the CLI's last sync, sync an
 unlocked CLI session before setup, or use `bwenv refresh` after login in the project.
@@ -50,8 +51,8 @@ exports never sync.
 bwenv reads labeled non-empty fields, including standard username/password fields
 when labeled. It skips notes, OTP fields, unlabeled fields and empty values. Select
 only the items you intend to expose. Explicit selection fails if a selected item
-cannot be fetched; whole-vault loading is best-effort and can warn while loading
-only the accessible items. For automation, select explicit IDs and verify required
+cannot be fetched; whole-vault loading also fails if an item cannot be fetched
+or decoded. For automation, select explicit IDs and verify required
 variables. With no desktop integration, establish a
 valid `OP_SESSION_*` session using the provider's instructions before using bwenv;
 bwenv does not import the token-bearing stdout from `op signin`.
@@ -62,7 +63,8 @@ bwenv does not import the token-bearing stdout from `op signin`.
 
 Use unique names matching `[A-Za-z_][A-Za-z0-9_]*`, ideally uppercase with
 underscores. Avoid shell configuration names such as `PATH` and bwenv's internal
-control names. Names retain their case; bwenv does not uppercase them.
+control names. Names retain their case on POSIX systems. On Windows, environment
+names are case-insensitive and bwenv canonicalizes exported names to uppercase.
 
 | Input field | Exported name |
 | --- | --- |
@@ -73,7 +75,7 @@ control names. Names retain their case; bwenv does not uppercase them.
 Non-ASCII characters and punctuation become underscores. Different labels may
 therefore collide, for example `DB-HOST` and `DB HOST`. Duplicate names overwrite
 in emitted order; do not rely on provider ordering to choose a value. Use one
-unique variable name across the entire selected set. Values are shell-quoted;
+unique variable name across the entire selected set. Values are encoded for the selected shell;
 NUL bytes and reserved control names are rejected.
 
 ## 2. Choose a hook
@@ -97,26 +99,37 @@ cd ~/bwenv-demo
 bwenv init
 ```
 
+In PowerShell, use this setup instead so init receives the current profile:
+
+```powershell
+New-Item -ItemType Directory -Path ~/bwenv-demo -Force | Out-Null
+Set-Location ~/bwenv-demo
+bwenv hook powershell | Out-String | Invoke-Expression
+bwenv init --activation shell
+```
+
 Setup authenticates, asks for a folder/vault and item selection, previews variable
-**names**, then writes configuration and shell integration. If only one provider
-or item is available, setup selects it automatically.
+**names**, then writes configuration and shell integration. A sole available
+provider is selected automatically; item scope always requires an explicit choice.
 
 | Picker key | Action |
 | --- | --- |
 | Up/Down or `k`/`j` | Move |
 | `/` | Search/filter |
-| Enter | Confirm |
+| Enter | Confirm; while searching, finish search first |
 | Space in item picker | Toggle one item |
 | `a` in item picker | Toggle all visible items |
+| `A` in item picker | Explicitly choose the whole folder/vault, including future items |
 | Esc / `q` / Ctrl+C outside search | Cancel |
 
 > [!IMPORTANT]
-> An empty item selection means **all items in the folder/vault**, not zero
-> items. Selecting every current item stores explicit IDs; future items are not
-> automatically part of that selection. Inspect `.bwenv.toml` before committing it.
+> Empty selection cannot be confirmed. Use **A** deliberately for the whole
+> folder/vault. Selecting every current item with **a** stores explicit IDs;
+> future items are not automatically included. Inspect `.bwenv.toml` before committing it.
 
-A missing preview or empty selection can produce a configuration that needs
-follow-up. Do not treat the setup success box alone as proof that variables loaded.
+Listing/picker errors and empty or invalid previews stop setup before configuration
+is written. A successful setup summary means the project is configured and locally
+approved. Activate the wrapper and log in to load variables into your terminal.
 
 ## 4. Activate the shell integration once
 
@@ -133,6 +146,12 @@ Or open a new terminal. Bash normally uses `~/.bashrc`; macOS Bash may use
 source ~/.config/fish/config.fish
 ```
 
+PowerShell uses the current host's profile:
+
+```powershell
+. $PROFILE
+```
+
 If you chose direnv or mise, also enable its external hook and complete the trust
 step in [Activation](activation.md). Native setup installs its hook itself.
 
@@ -147,6 +166,7 @@ In the project:
 
 ```sh
 bwenv login
+bwenv list
 bwenv doctor
 bwenv status
 ```
@@ -179,6 +199,19 @@ end
 
 </details>
 
+<details>
+<summary>PowerShell</summary>
+
+```powershell
+if ($env:BWENV_DEMO -ceq 'hello-bwenv') {
+    'Demo variable loaded'
+} else {
+    throw 'Demo variable missing or incorrect'
+}
+```
+
+</details>
+
 Expected: `Demo variable loaded`. You can now start your application normally;
 it inherits these variables from the terminal. Do not use full `env`, `printenv`
 or shell tracing to verify real credentials in shared logs.
@@ -191,9 +224,10 @@ or shell tracing to verify real credentials in shared logs.
 | Stay inside project subdirectories | Keep working; native hooks reuse the loaded state |
 | Open a new terminal and receive a login hint | Run `bwenv login` in the project |
 | Change values in another Bitwarden client | Run `bwenv refresh` with an active session |
+| Inspect loaded names without values or vault calls | Run `bwenv list` |
 | Stop automatic loading for a project | Run `bwenv disallow` |
-| Resume a disabled project | Run `bwenv allow` or `bwenv login` |
-| Lock/sign out and clear this terminal | Run `bwenv lock` |
+| Approve a new checkout, changed source or disabled project | Review it, run `bwenv allow`, then `bwenv login` if requested |
+| Clear this terminal and pause loading | Run `bwenv lock`; resume with `bwenv login` |
 
 For native activation, leaving the project restores pre-existing values and
 unsets variables that did not previously exist. Direnv/mise use their own

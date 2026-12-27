@@ -8,6 +8,8 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/s1ks1/bwenv/v3/internal/appearance"
+	"github.com/s1ks1/bwenv/v3/internal/config"
 	"github.com/s1ks1/bwenv/v3/internal/provider"
 )
 
@@ -21,10 +23,10 @@ func shortID(id string) string {
 	return id[len(id)-6:]
 }
 
-// selectedCount returns the number of selected items among the filtered list.
+// selectedCount returns the number of selected items across all items.
 func (m SecretPickerModel) selectedCount() int {
 	count := 0
-	for _, item := range m.filtered {
+	for _, item := range m.allItems {
 		if m.selected[item.ID] {
 			count++
 		}
@@ -39,6 +41,8 @@ type SecretPickerModel struct {
 	cursor       int
 	offset       int
 	cancelled    bool
+	wholeFolder  bool
+	validation   string
 	searchInput  textinput.Model
 	searching    bool
 	width        int
@@ -49,7 +53,7 @@ type SecretPickerModel struct {
 func NewSecretPicker(items []provider.SecretItem, providerName, folderName string) SecretPickerModel {
 	ti := textinput.New()
 	ti.Placeholder = "Type to filter..."
-	ti.Prompt = "  🔍 "
+	ti.Prompt = searchPrompt()
 	ti.CharLimit = 100
 	ti.Width = 40
 
@@ -108,11 +112,18 @@ func (m SecretPickerModel) updateNavigating(msg tea.KeyMsg) (tea.Model, tea.Cmd)
 
 	case key.Matches(msg, key.NewBinding(key.WithKeys(" "))):
 		if len(m.filtered) > 0 {
+			m.wholeFolder = false
+			m.validation = ""
 			item := m.filtered[m.cursor]
 			m.selected[item.ID] = !m.selected[item.ID]
 		}
 
+	case key.Matches(msg, key.NewBinding(key.WithKeys("A"))):
+		m.wholeFolder = !m.wholeFolder
+		m.validation = ""
 	case key.Matches(msg, key.NewBinding(key.WithKeys("a"))):
+		m.wholeFolder = false
+		m.validation = ""
 		if len(m.filtered) > 0 {
 			allSelected := true
 			for _, item := range m.filtered {
@@ -138,9 +149,10 @@ func (m SecretPickerModel) updateNavigating(msg tea.KeyMsg) (tea.Model, tea.Cmd)
 		}
 
 	case key.Matches(msg, key.NewBinding(key.WithKeys("enter"))):
-		if len(m.filtered) > 0 {
+		if m.selectedCount() > 0 || m.wholeFolder {
 			return m, tea.Quit
 		}
+		m.validation = "Select at least one item, or A for the whole folder including future items."
 
 	case key.Matches(msg, key.NewBinding(key.WithKeys("esc", "q", "ctrl+c"))):
 		m.cancelled = true
@@ -161,9 +173,6 @@ func (m SecretPickerModel) updateSearching(msg tea.KeyMsg) (tea.Model, tea.Cmd) 
 	case key.Matches(msg, key.NewBinding(key.WithKeys("enter"))):
 		m.searching = false
 		m.searchInput.Blur()
-		if len(m.filtered) > 0 {
-			return m, tea.Quit
-		}
 		return m, nil
 
 	case key.Matches(msg, key.NewBinding(key.WithKeys("up"))):
@@ -230,11 +239,12 @@ func (m *SecretPickerModel) adjustScroll() {
 
 func (m SecretPickerModel) View() string {
 	var b strings.Builder
+	cfg, _ := config.Load()
 
 	title := lipgloss.NewStyle().
 		Bold(true).
 		Foreground(ColorPrimary).
-		Render(fmt.Sprintf("Select items from %s / %s", m.providerName, m.folderName))
+		Render(fmt.Sprintf("Select items from %s / %s", appearance.SafeText(m.providerName), appearance.SafeText(m.folderName)))
 
 	b.WriteString(title)
 	b.WriteString("\n")
@@ -243,6 +253,9 @@ func (m SecretPickerModel) View() string {
 	countStr := "none selected"
 	if count > 0 {
 		countStr = fmt.Sprintf("%d selected", count)
+	}
+	if m.wholeFolder {
+		countStr = "whole folder · includes future items"
 	}
 	countInfo := lipgloss.NewStyle().
 		Foreground(ColorMuted).
@@ -276,7 +289,7 @@ func (m SecretPickerModel) View() string {
 			scrollUp := lipgloss.NewStyle().
 				Foreground(ColorMuted).
 				PaddingLeft(4).
-				Render(fmt.Sprintf("↑ %d more above", m.offset))
+				Render(fmt.Sprintf("%d more above", m.offset))
 			b.WriteString(scrollUp)
 			b.WriteString("\n")
 		}
@@ -289,30 +302,24 @@ func (m SecretPickerModel) View() string {
 		for i := m.offset; i < end; i++ {
 			item := m.filtered[i]
 			isCursor := i == m.cursor
-			isChecked := m.selected[item.ID]
+			isChecked := m.wholeFolder || m.selected[item.ID]
 
-			checkbox := "[ ]"
-			if isChecked {
-				checkbox = "[x]"
-			}
+			checkbox := selectionLabel(isChecked)
 
 			if isCursor {
 				name := lipgloss.NewStyle().
 					Bold(true).
 					Foreground(ColorPrimary).
-					Render(item.Name)
+					Render(appearance.SafeText(item.Name))
 				itemID := lipgloss.NewStyle().
 					Foreground(ColorMuted).
-					Render(fmt.Sprintf(" …%s", shortID(item.ID)))
-				b.WriteString(fmt.Sprintf("  %s %s %s%s", Arrow, checkbox, name, itemID))
+					Render(fmt.Sprintf(" …%s", shortID(appearance.SafeText(item.ID))))
+				b.WriteString(fmt.Sprintf("%s%s %s%s", selectionPrefix(cfg, true), checkbox, name, itemID))
 			} else {
 				name := lipgloss.NewStyle().
 					Foreground(lipgloss.AdaptiveColor{Light: "#374151", Dark: "#D1D5DB"}).
-					Render(item.Name)
-				itemID := lipgloss.NewStyle().
-					Foreground(lipgloss.AdaptiveColor{Light: "#9CA3AF", Dark: "#6B7280"}).
-					Render(fmt.Sprintf(" …%s", shortID(item.ID)))
-				b.WriteString(fmt.Sprintf("    %s %s%s", checkbox, name, itemID))
+					Render(appearance.SafeText(item.Name))
+				b.WriteString(fmt.Sprintf("%s%s %s", selectionPrefix(cfg, false), checkbox, name))
 			}
 
 			b.WriteString("\n")
@@ -323,17 +330,20 @@ func (m SecretPickerModel) View() string {
 			scrollDown := lipgloss.NewStyle().
 				Foreground(ColorMuted).
 				PaddingLeft(4).
-				Render(fmt.Sprintf("↓ %d more below", remaining))
+				Render(fmt.Sprintf("%d more below", remaining))
 			b.WriteString(scrollDown)
 			b.WriteString("\n")
 		}
 	}
 
+	if m.validation != "" {
+		b.WriteString("\n" + WarningText.Render(m.validation) + "\n")
+	}
 	b.WriteString("\n")
 	if m.searching {
-		b.WriteString(helpBar("↑/↓", "navigate", "enter", "select", "esc", "stop search"))
+		b.WriteString(helpBar("up/down", "navigate", "enter", "finish search", "esc", "stop search"))
 	} else {
-		b.WriteString(helpBar("↑/↓", "navigate", "space", "toggle", "a", "all", "/", "search", "enter", "confirm", "esc", "cancel"))
+		b.WriteString(helpBar("up/down", "navigate", "space", "toggle", "a", "visible", "A", "whole folder", "/", "search", "enter", "confirm", "esc", "cancel"))
 	}
 
 	return b.String()
@@ -355,3 +365,6 @@ func (m SecretPickerModel) Selected() []provider.SecretItem {
 func (m SecretPickerModel) Cancelled() bool {
 	return m.cancelled
 }
+
+// WholeFolder opts into all current and future items explicitly.
+func (m SecretPickerModel) WholeFolder() bool { return m.wholeFolder && !m.cancelled }

@@ -19,6 +19,7 @@ project_name: bwenv
 before:
   hooks:
     - go mod verify
+    - python3 scripts/third-party-notices.py --check
 
 # -- Build configuration --
 # Cross-compile for Linux, macOS, and Windows on amd64 and arm64.
@@ -26,6 +27,8 @@ builds:
   - id: bwenv
     main: ./cmd/bwenv
     binary: bwenv
+    flags:
+      - -trimpath
 
     # Inject version info at compile time via ldflags.
     ldflags:
@@ -51,7 +54,7 @@ builds:
         goarch: arm64
 
 # -- Archive configuration --
-# Package the binary with LICENSE and README into .tar.gz (Unix) or .zip (Windows).
+# Package the binary, licenses and README into .tar.gz (Unix) or .zip (Windows).
 archives:
   - id: default
     formats:
@@ -76,6 +79,7 @@ archives:
     files:
       - LICENSE
       - README.md
+      - THIRD_PARTY_NOTICES.txt
 
 # -- Checksum file --
 # Generate a SHA256 checksums file for all release artifacts.
@@ -86,7 +90,7 @@ checksum:
 # -- Snapshot configuration --
 # Used for local test builds (goreleaser release --snapshot).
 snapshot:
-  version_template: "3.0.0-dev"
+  version_template: "3.1.0-dev"
 
 # -- Changelog generation --
 # Automatically generate a changelog from git commits.
@@ -149,17 +153,17 @@ release:
 
     **Go Install:**
     ```bash
-    go install github.com/s1ks1/bwenv/v3@latest
+    go install github.com/s1ks1/bwenv/v3@{{ .Tag }}
     ```
 
     **Quick Install (macOS / Linux):**
     ```bash
-    curl -fsSL https://raw.githubusercontent.com/s1ks1/bwenv/main/install.sh | sh
+    curl -fsSL https://raw.githubusercontent.com/s1ks1/bwenv/{{ .Tag }}/install.sh | sh
     ```
 
     **Quick Install (Windows PowerShell):**
     ```powershell
-    irm https://raw.githubusercontent.com/s1ks1/bwenv/main/install.ps1 | iex
+    irm https://raw.githubusercontent.com/s1ks1/bwenv/{{ .Tag }}/install.ps1 | iex
     ```
 
     **Manual download:** Grab the archive for your platform below, extract it,
@@ -181,45 +185,8 @@ release:
   # Do not change the public latest release during preparation.
   make_latest: false
 
-# -- Homebrew Cask --
-# Automatically update the Homebrew cask in the tap repository.
-homebrew_casks:
-  - name: bwenv
-    repository:
-      owner: s1ks1
-      name: homebrew-bwenv
-      branch: main
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
-    homepage: "https://github.com/s1ks1/bwenv"
-    description: "Sync secrets from password managers (Bitwarden, 1Password) into your shell with native, direnv or mise hooks"
-    caveats: |
-      To get started, run:
-
-        bwenv status
-
-      New projects default to native shell activation.
-      Run bwenv init and follow the printed shell setup steps.
-      Use bwenv config to choose direnv or mise instead.
-    hooks:
-      post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/bwenv"]
-          end
-
-# -- Scoop Manifest --
-# Automatically update the Scoop manifest in the bucket repository.
-scoops:
-  - name: bwenv
-    repository:
-      owner: s1ks1
-      name: scoop-bwenv
-      branch: main
-      token: "{{ .Env.SCOOP_BUCKET_TOKEN }}"
-    homepage: "https://github.com/s1ks1/bwenv"
-    description: "Sync secrets from password managers (Bitwarden, 1Password) into your shell with native, direnv or mise hooks"
-    license: MIT
-    post_install: ["Write-Host 'Run ''bwenv status'' to verify your setup.' -ForegroundColor Green"]
+# Homebrew/Scoop manifests are generated from verified public assets by
+# .github/workflows/distribution.yml, after the draft is published.
 
 # -- Linux packages (DEB / RPM) --
 # Generate .deb and .rpm packages for easy installation on Linux.
@@ -243,6 +210,12 @@ nfpms:
 
     # Install the binary to /usr/bin.
     bindir: /usr/bin
+
+    contents:
+      - src: LICENSE
+        dst: /usr/share/licenses/bwenv/LICENSE
+      - src: THIRD_PARTY_NOTICES.txt
+        dst: /usr/share/licenses/bwenv/THIRD_PARTY_NOTICES.txt
 
     # Recommended (not required) dependencies.
     recommends:

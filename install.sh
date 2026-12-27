@@ -179,10 +179,10 @@ main() {
     info "Extracting..."
     tar xzf "${TMP_DIR}/${ARCHIVE_NAME}" -C "${TMP_DIR}"
 
-    # Find the binary (it's inside a subdirectory).
-    BINARY=$(find "${TMP_DIR}" -name "bwenv" -type f | head -1)
-    if [ -z "$BINARY" ]; then
-        error "Could not find bwenv binary in the archive"
+    # Release archives have one binary at the root.
+    BINARY="${TMP_DIR}/bwenv"
+    if [ ! -f "$BINARY" ] || [ -L "$BINARY" ]; then
+        error "Could not find a regular bwenv binary at the root of the archive"
     fi
 
     # Install to the target directory.
@@ -225,15 +225,20 @@ main() {
             ;;
     esac
 
-    # Verify the installation.
+    # Verify the installed binary, even if PATH still points to an older copy.
     printf "\n"
-    if command -v bwenv >/dev/null 2>&1; then
-        INSTALLED_VERSION="$(bwenv version 2>/dev/null | head -1 || echo "unknown")"
-        success "bwenv is ready! Run 'bwenv status' to verify your setup."
-    else
-        info "Installation complete. Restart your shell or source your config, then run:"
-        printf "    ${BOLD}bwenv status${NC}\n"
+    if ! "${INSTALL_DIR}/bwenv" version >/dev/null 2>&1; then
+        error "Installed bwenv could not run. Check the architecture and operating-system security settings."
     fi
+    case ":$PATH:" in
+        *":${INSTALL_DIR}:"*)
+            success "bwenv is ready! Run 'bwenv status' to verify your setup."
+            ;;
+        *)
+            info "Installation complete. Restart your shell or source your config, then run:"
+            printf "    ${BOLD}bwenv status${NC}\n"
+            ;;
+    esac
 
     printf "\n"
 }

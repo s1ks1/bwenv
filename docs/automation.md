@@ -10,14 +10,17 @@ Use an ephemeral runner and the smallest provider selection your task needs.
 
 Scripts do not necessarily load interactive RC files or the bwenv wrapper.
 Capture the raw binary's output, check success, then evaluate it in the script's
-shell. Example with an explicit Bash dialect:
+shell. First review and approve that checkout with `bwenv allow` (or interactive
+`bwenv init`). Native/mise approval is local to the checkout path and selected
+source; copying the repository or changing its selection requires fresh approval.
+Example with an explicit Bash dialect:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 set +x
 
-if exports="$(SHELL=/bin/bash command bwenv export --project /path/to/project --quiet)"; then
+if exports="$(SHELL=/bin/bash command bwenv export --project /path/to/project)"; then
   eval "$exports"
   unset exports
 else
@@ -31,9 +34,10 @@ fi
 Replace `/path/to/project` and the application command. Setting `SHELL` here
 selects Bash assignment syntax; it does not start a new shell. The application
 runs in the script's working directory, not automatically the project path.
-Quiet exports of a disabled project intentionally emit no assignments. Check the
-variables required by your application before starting it if missing values
-should fail the task. For direct selection use `--provider bitwarden --folder NAME --folder-id ID`
+The example fails if project approval is missing or the shell is locked. Reserve
+`--quiet` for automatic shell hooks: quiet exports of disabled/unapproved projects
+intentionally emit no assignments. Check the variables required by your application
+before starting it. For direct selection use `--provider bitwarden --folder NAME --folder-id ID`
 in place of `--project ...`, never both together.
 
 > [!CAUTION]
@@ -47,7 +51,7 @@ Ensure `SHELL` identifies the installed Fish executable when invoking the raw bi
 
 ```fish
 set -l fish_executable (command -s fish)
-set -l exports "$(env SHELL=$fish_executable bwenv export --project /path/to/project --quiet)"
+set -l exports "$(env SHELL=$fish_executable bwenv export --project /path/to/project)"
 set -l export_status $status
 if test $export_status -ne 0
     echo 'Could not load project secrets' >&2
@@ -60,7 +64,8 @@ set -e exports
 
 This calls the binary via `env`, bypassing an interactive wrapper. Lock cleanup
 requires a different failure contract; prefer the installed wrapper for interactive
-`bwenv lock`, which applies validated cleanup even on provider-lock failure.
+`bwenv lock`, which clears shell-local state without calling the provider. Legacy
+`logout` also applies validated cleanup if a provider-wide lock fails.
 
 ## Provider authentication
 
@@ -85,6 +90,10 @@ bwenv release and provider CLI version in your organization's installation steps
 see [installation](../INSTALL.md) for available methods.
 Store the service-account token in repository/environment secret `OP_SERVICE_ACCOUNT_TOKEN`.
 Ensure the canonical project metadata selects a vault that account can access.
+Run this only for a reviewed checkout. `allow` explicitly approves its source and
+exports the variables in one operation; the required-variable check catches an
+unavailable session before the application starts. Replace `API_KEY` with a
+variable your application requires.
 
 ```yaml
 - name: Run application with vault variables
@@ -94,13 +103,14 @@ Ensure the canonical project metadata selects a vault that account can access.
   run: |
     set -euo pipefail
     set +x
-    if exports="$(SHELL=/bin/bash command bwenv export --project . --quiet)"; then
+    if exports="$(SHELL=/bin/bash command bwenv allow)"; then
       eval "$exports"
       unset exports
     else
       echo "Could not load project secrets" >&2
       exit 1
     fi
+    : "${API_KEY:?Required project variable is missing}"
     ./your-application
 ```
 

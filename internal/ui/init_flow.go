@@ -1,14 +1,10 @@
 // Package ui — init flow orchestrator.
 // This file ties together all the TUI components (provider picker, folder picker,
-// authentication, and .envrc generation) into a single interactive flow.
+// authentication, and activation setup) into a single interactive flow.
 // It is the main entry point for the "bwenv init" command.
 //
-// The flow now also:
-//   - Previews which variables will be loaded (showing names, not values)
-//   - Automatically runs "direnv allow" so the user doesn't see the scary
-//     "direnv: error .envrc is blocked" message
-//   - Shows a beautiful final summary with emoji (configurable)
-//   - Respects user config for direnv output silencing
+// It requires an explicit item scope, previews variable names, records local
+// project approval, and displays the shell setup needed to load those variables.
 package ui
 
 import (
@@ -22,7 +18,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/s1ks1/bwenv/v3/internal/activation"
 	"github.com/s1ks1/bwenv/v3/internal/activation/direnv"
-	activationshell "github.com/s1ks1/bwenv/v3/internal/activation/shell"
+	_ "github.com/s1ks1/bwenv/v3/internal/activation/shell"
+	"github.com/s1ks1/bwenv/v3/internal/appearance"
 	"github.com/s1ks1/bwenv/v3/internal/config"
 	"github.com/s1ks1/bwenv/v3/internal/export"
 	"github.com/s1ks1/bwenv/v3/internal/project"
@@ -33,14 +30,8 @@ import (
 // RunInitFlow executes the full interactive initialization process for the
 // given activation backend. The saved default is used for new projects;
 // existing project metadata and explicit --activation take precedence.
-//  1. Display a welcome banner with version info.
-//  2. Let the user pick a secret provider (Bitwarden, 1Password, etc.).
-//  3. Authenticate with the chosen provider (unlock vault / sign in).
-//  4. Fetch and display the list of folders/vaults from the provider.
-//  5. Let the user pick a folder to load secrets from.
-//  6. Preview which environment variables will be loaded.
-//  7. Generate a .envrc file in the current directory.
-//  8. Automatically run "direnv allow" to approve the .envrc.
+// Provider/folder/item selection and preview complete before project metadata,
+// backend artifacts, local approval and shell integration are installed.
 //
 // Returns an error if any step fails or if the user cancels.
 func RunInitFlow(version string, activationMode string) error {
@@ -52,6 +43,7 @@ func RunInitFlow(version string, activationMode string) error {
 	if err != nil {
 		return err
 	}
+	previous, _ := project.Load(".")
 	if activationMode == "" {
 		activationMode = userCfg.ActivationMode
 		if cfg, err := project.Load("."); err == nil {
@@ -66,11 +58,16 @@ func RunInitFlow(version string, activationMode string) error {
 		return err
 	}
 	activationMode = activator.Name()
+	if shell.CurrentName() == "powershell" && activationMode != "shell" {
+		return fmt.Errorf("PowerShell uses native activation; run bwenv init --activation shell")
+	}
 	if !activator.Available() {
 		return fmt.Errorf("%s is not installed; install it or select --activation shell", activationMode)
 	}
-	PrintInfo("Activation: " + activationMode + " — change the default with 'bwenv config'; override this project with --activation")
-	if activationMode == "shell" {
+	if config.Detailed() {
+		PrintInfo("Activation: " + activationMode + " · change with bwenv config or --activation")
+	}
+	if activationMode == "shell" && config.Detailed() {
 		PrintInfo("Native shell hook (experimental): no direnv or mise required.")
 	}
 
@@ -91,13 +88,17 @@ func RunInitFlow(version string, activationMode string) error {
 
 	if len(available) == 1 {
 		chosenProvider = available[0]
-		PrintStep(1, totalSteps, fmt.Sprintf("%s Using %s (only available provider)", E("🔑", "[>]"), formatProviderName(chosenProvider.Name())))
-		fmt.Println()
+		printSetupStep(1, totalSteps, "Provider: "+chosenProvider.Name())
 	} else {
-		PrintStep(1, totalSteps, E("🔑", "[>]")+" Select a secret provider")
-		fmt.Println()
+		printSetupStep(1, totalSteps, "Select a secret provider")
 
 		pickerModel := NewProviderPicker(allProviders)
+		for i, p := range allProviders {
+			if p.Slug() == previous.Provider && p.IsAvailable() {
+				pickerModel.cursor = i
+				break
+			}
+		}
 		program := tea.NewProgram(pickerModel)
 
 		finalModel, err := program.Run()
@@ -116,8 +117,7 @@ func RunInitFlow(version string, activationMode string) error {
 			return fmt.Errorf("no provider was selected")
 		}
 
-		fmt.Println()
-		PrintSuccess(fmt.Sprintf("Selected: %s", chosenProvider.Name()))
+		printSetupDetail(fmt.Sprintf("Selected: %s", chosenProvider.Name()))
 	}
 
 	authProvider, err := provider.AsAuthenticator(chosenProvider)
@@ -134,19 +134,17 @@ func RunInitFlow(version string, activationMode string) error {
 	}
 
 	// -- Step 3: Authenticate with the provider --
-	PrintStep(2, totalSteps, E("🔓", "[>]")+" Authenticating with "+chosenProvider.Name()+"...")
-	fmt.Println()
+	printSetupStep(2, totalSteps, "Connecting to "+chosenProvider.Name()+"…")
 
 	session, err := authProvider.Authenticate(ctx)
 	if err != nil {
 		return fmt.Errorf("authentication failed: %w", err)
 	}
 
-	PrintSuccess(E("🔓", "->") + " Vault unlocked")
-	fmt.Println()
+	printSetupDetail("Vault unlocked")
 
 	// -- Step 4: Fetch the folder list --
-	PrintStep(3, totalSteps, E("📂", "[>]")+" Fetching folders from "+chosenProvider.Name()+"...")
+	printSetupStep(3, totalSteps, "Loading folders…")
 
 	folders, err := folderLister.ListFolders(ctx, session)
 	if err != nil {
@@ -157,14 +155,21 @@ func RunInitFlow(version string, activationMode string) error {
 		return fmt.Errorf("no folders found in your %s account — create one first", chosenProvider.Name())
 	}
 
-	PrintSuccess(fmt.Sprintf("Found %d folder(s)", len(folders)))
-	fmt.Println()
+	printSetupDetail(fmt.Sprintf("Found %d folder(s)", len(folders)))
 
 	// -- Step 5: Folder selection via interactive TUI --
-	PrintStep(4, totalSteps, E("📁", "[>]")+" Pick a folder to load secrets from")
-	fmt.Println()
+	printSetupStep(4, totalSteps, "Select a folder")
 
 	folderModel := NewFolderPicker(folders, chosenProvider.Name())
+	if previous.Provider == chosenProvider.Slug() {
+		for i, folder := range folders {
+			if folder.ID == previous.Project.FolderID {
+				folderModel.cursor = i
+				folderModel.offset = max(0, i-maxVisibleFolders+1)
+				break
+			}
+		}
+	}
 	folderProgram := tea.NewProgram(folderModel)
 
 	finalFolderModel, err := folderProgram.Run()
@@ -183,63 +188,52 @@ func RunInitFlow(version string, activationMode string) error {
 		return fmt.Errorf("no folder was selected")
 	}
 
-	fmt.Println()
-	PrintSuccess(fmt.Sprintf("Selected: %s", chosenFolder.Name))
-	fmt.Println()
+	printSetupDetail(fmt.Sprintf("Selected: %s", chosenFolder.Name))
 
 	// -- Step 6: Pick specific items within the folder --
-	PrintStep(5, totalSteps, E("🎯", "[>]")+" Pick individual items (space to toggle, a = all)")
-	fmt.Println()
+	printSetupStep(5, totalSteps, "Select items")
 
 	var itemIDs []string
 	var itemNames []string
 
 	items, listErr := folderLister.ListItems(ctx, session, *chosenFolder)
 	if listErr != nil {
-		PrintWarning(fmt.Sprintf("Could not list items: %v", listErr))
-		PrintInfo("All items in the folder will be loaded instead.")
-		fmt.Println()
-	} else if len(items) == 0 {
-		PrintInfo("No items found in this folder.")
-		fmt.Println()
-	} else if len(items) == 1 {
-		itemIDs = append(itemIDs, items[0].ID)
-		itemNames = append(itemNames, items[0].Name)
-		PrintSuccess(fmt.Sprintf("Using 1 item: %s", items[0].Name))
-		fmt.Println()
-	} else {
-		secretPicker := NewSecretPicker(items, chosenProvider.Name(), chosenFolder.Name)
-		secretProgram := tea.NewProgram(secretPicker)
-
-		finalSecretModel, err := secretProgram.Run()
-		if err != nil {
-			PrintWarning(fmt.Sprintf("Item picker failed: %v", err))
-			PrintInfo("All items in the folder will be loaded instead.")
-			fmt.Println()
-		} else {
-			secretResult := finalSecretModel.(SecretPickerModel)
-			if secretResult.Cancelled() {
-				printCancelled()
-				return ErrCancelled
-			}
-
-			chosenItems := secretResult.Selected()
-			if len(chosenItems) == 0 {
-				PrintWarning("No items selected — all items in the folder will be loaded.")
-				fmt.Println()
-			} else {
-				for _, item := range chosenItems {
-					itemIDs = append(itemIDs, item.ID)
-					itemNames = append(itemNames, item.Name)
-				}
-				PrintSuccess(fmt.Sprintf("Selected %d item(s)", len(chosenItems)))
-				fmt.Println()
-			}
+		return fmt.Errorf("could not list items: %w; no project changes saved", listErr)
+	}
+	if len(items) == 0 {
+		return fmt.Errorf("no items found in this folder; choose a folder containing secrets")
+	}
+	secretPicker := NewSecretPicker(items, chosenProvider.Name(), chosenFolder.Name)
+	// Reuse explicit selections only when the provider and folder still match.
+	if old, err := project.Load("."); err == nil && old.Provider == chosenProvider.Slug() && old.Project.FolderID == chosenFolder.ID {
+		for _, id := range old.Project.Items {
+			secretPicker.selected[id] = true
+		}
+		secretPicker.wholeFolder = len(old.Project.Items) == 0
+	}
+	secretProgram := tea.NewProgram(secretPicker)
+	finalSecretModel, err := secretProgram.Run()
+	if err != nil {
+		return fmt.Errorf("item picker failed: %w; no project changes saved", err)
+	}
+	secretResult := finalSecretModel.(SecretPickerModel)
+	if secretResult.Cancelled() {
+		printCancelled()
+		return ErrCancelled
+	}
+	if !secretResult.WholeFolder() {
+		chosenItems := secretResult.Selected()
+		if len(chosenItems) == 0 {
+			return fmt.Errorf("no items selected; no project changes saved")
+		}
+		for _, item := range chosenItems {
+			itemIDs = append(itemIDs, item.ID)
+			itemNames = append(itemNames, item.Name)
 		}
 	}
 
 	// -- Step 7: Preview secrets (show variable names, not values) --
-	PrintStep(6, totalSteps, E("🔍", "[>]")+" Scanning secrets...")
+	printSetupStep(6, totalSteps, "Checking variable names…")
 
 	var varNames []string
 	if len(itemIDs) > 0 {
@@ -248,20 +242,15 @@ func RunInitFlow(version string, activationMode string) error {
 		varNames, err = export.PreviewSecrets(ctx, fetcher, session, *chosenFolder)
 	}
 	if err != nil {
-		PrintWarning(fmt.Sprintf("Could not preview secrets: %v", err))
-		PrintInfo("Project configuration will still be generated; run bwenv login to load secrets.")
-		fmt.Println()
-	} else if len(varNames) == 0 {
-		PrintWarning("No secrets found")
-		PrintInfo("Make sure your vault items have custom fields with names and values.")
-		fmt.Println()
-	} else {
-		printVariablePreview(varNames)
-		fmt.Println()
+		return fmt.Errorf("could not preview secrets: %w; no project changes saved", err)
 	}
+	if len(varNames) == 0 {
+		return fmt.Errorf("no environment variables found in the selection; add named custom fields first")
+	}
+	printVariablePreview(varNames)
 
 	// -- Step 8: Generate the .envrc file --
-	PrintStep(7, totalSteps, E("📝", "[>]")+" Configuring "+activationMode+" activation...")
+	printSetupStep(7, totalSteps, "Configuring "+activationMode+" activation…")
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -280,12 +269,12 @@ func RunInitFlow(version string, activationMode string) error {
 		return fmt.Errorf("failed to configure %s activation: %w", activationMode, err)
 	}
 
-	PrintSuccess(activationMode + " activation configured")
+	printSetupDetail(activationMode + " activation configured")
 
 	// -- Step 8: Approve the activation artifact so secrets load automatically --
 	// When the user's prompt returns, the backend hook will load it silently.
 	if err := activator.Approve(); err != nil {
-		PrintWarning("Activation approval failed: " + err.Error())
+		return fmt.Errorf("configuration saved, but activation approval failed: %w; run bwenv allow after fixing it", err)
 	}
 
 	// -- Step 9: Shell integration --
@@ -310,7 +299,7 @@ func RunInitFlow(version string, activationMode string) error {
 		if silenceErr != nil {
 			PrintInfo("Could not configure global direnv silence: " + silenceErr.Error())
 		} else if silenceModified {
-			PrintSuccess(fmt.Sprintf("Silenced direnv output in %s", silenceRC))
+			printSetupDetail(fmt.Sprintf("Silenced direnv output in %s", silenceRC))
 			rcFile = silenceRC
 			rcModified = true
 		}
@@ -321,9 +310,9 @@ func RunInitFlow(version string, activationMode string) error {
 	// 9b: Install the bwenv shell wrapper function.
 	wrapperModified, wrapperRC, wrapperErr := shell.InstallWrapper()
 	if wrapperErr != nil {
-		PrintInfo("Could not install shell wrapper: " + wrapperErr.Error())
+		return fmt.Errorf("configuration saved, but shell integration failed: %w; run bwenv init again after fixing it", wrapperErr)
 	} else if wrapperModified {
-		PrintSuccess(fmt.Sprintf("Installed bwenv shell wrapper in %s", wrapperRC))
+		printSetupDetail(fmt.Sprintf("Installed bwenv shell wrapper in %s", wrapperRC))
 		rcFile = wrapperRC
 		rcModified = true
 	}
@@ -346,17 +335,18 @@ func printCancelled() {
 // printVariablePreview shows a compact, styled list of variable names that
 // will be loaded from the chosen folder. Values are never shown.
 func printVariablePreview(varNames []string) {
-	count := lipgloss.NewStyle().
-		Bold(true).
-		Foreground(ColorSuccess).
-		Render(fmt.Sprintf("%s Found %d variable(s)", E("✅", "[OK]"), len(varNames)))
-
-	fmt.Printf("  %s\n", count)
+	if config.Quiet() {
+		return
+	}
+	fmt.Println(Description.Render("  Variable preview"))
 
 	// Show the variable names in a compact grid-like layout.
 	// We indent each line and color the names with the secondary color.
 	const maxPerLine = 4
-	const maxShown = 16
+	maxShown := 8
+	if config.Detailed() {
+		maxShown = len(varNames)
+	}
 
 	shown := varNames
 	truncated := false
@@ -397,9 +387,16 @@ func printVariablePreview(varNames []string) {
 // printNoProvidersHelp shows a helpful error message when no provider CLIs are installed.
 // It lists all supported providers and how to install their CLI tools.
 func printNoProvidersHelp(allProviders []provider.Provider) {
+	if config.Quiet() {
+		PrintError("No password manager CLI tools found", nil)
+		for _, p := range allProviders {
+			fmt.Fprintf(os.Stderr, "%s: install the '%s' CLI\n", p.Name(), p.CLICommand())
+		}
+		return
+	}
 	fmt.Println()
 	PrintBoxError(
-		E("❌", "[ERROR]")+" No password manager CLI tools found!",
+		iconPrefix("error")+"No password manager CLI tools found!",
 		"",
 		"bwenv needs at least one of the following installed:",
 	)
@@ -422,28 +419,33 @@ func printNoProvidersHelp(allProviders []provider.Provider) {
 // printSuccessSummary displays the final success box after .envrc generation.
 // Designed to be concise — one box with all info, clear next step.
 func printSuccessSummary(p provider.Provider, folder *provider.Folder, itemNames []string, cwd string, varNames []string, rcModified bool, rcFile string, activationMode string) {
+	if config.Quiet() {
+		if rcModified {
+			fmt.Fprintln(os.Stderr, "Activate now: "+shell.SourceCommand(appearance.SafeText(rcFile)))
+		}
+		fmt.Fprintln(os.Stderr, "Next: bwenv login")
+		if activationMode != "shell" {
+			printActivationInstructions(activationMode)
+		}
+		return
+	}
 	summaryLines := []string{
-		E("✅", "[OK]") + " Setup complete!",
-		"",
-		fmt.Sprintf("  Provider:   %s", p.Name()),
-		fmt.Sprintf("  Folder:     %s", folder.Name),
+		iconPrefix("success") + "Setup complete",
+		fmt.Sprintf("%s · %s", p.Name(), folder.Name),
 	}
 
 	if len(itemNames) > 0 {
-		if len(itemNames) <= 3 {
-			summaryLines = append(summaryLines, fmt.Sprintf("  Items:      %s", strings.Join(itemNames, ", ")))
-		} else {
-			summaryLines = append(summaryLines, fmt.Sprintf("  Items:      %d selected", len(itemNames)))
-		}
+		summaryLines = append(summaryLines, fmt.Sprintf("%d selected items · %d variables", len(itemNames), len(varNames)))
 	} else {
-		summaryLines = append(summaryLines, "  Items:      All")
+		summaryLines = append(summaryLines, fmt.Sprintf("Whole folder (including future items) · %d variables", len(varNames)))
 	}
-
-	summaryLines = append(summaryLines,
-		fmt.Sprintf("  Variables:  %d secret(s)", len(varNames)),
-		fmt.Sprintf("  Location:   %s/.bwenv.toml", ShortenHomePath(cwd)),
-		fmt.Sprintf("  Activation: %s", activationMode),
-	)
+	summaryLines = append(summaryLines, "Activation: "+activationMode)
+	if config.Detailed() {
+		summaryLines = append(summaryLines, "Config: "+ShortenHomePath(cwd)+"/.bwenv.toml")
+		if len(itemNames) > 0 {
+			summaryLines = append(summaryLines, "Items: "+strings.Join(itemNames, ", "))
+		}
+	}
 
 	PrintBoxSuccess(summaryLines...)
 
@@ -453,7 +455,7 @@ func printSuccessSummary(p provider.Provider, folder *provider.Folder, itemNames
 		// Shell RC was modified — user must source it (or restart) to
 		// activate the bwenv wrapper and DIRENV_LOG_FORMAT.
 		activateCmd := lipgloss.NewStyle().Bold(true).Foreground(ColorPrimary).
-			Render(fmt.Sprintf("source %s", rcFile))
+			Render(shell.SourceCommand(appearance.SafeText(rcFile)))
 		fmt.Fprintf(os.Stderr, "  %s  %s\n",
 			lipgloss.NewStyle().Foreground(ColorMuted).Render("Activate now:"),
 			activateCmd)
@@ -462,9 +464,6 @@ func printSuccessSummary(p provider.Provider, folder *provider.Folder, itemNames
 			Render("  Then run 'bwenv login' to load secrets into this shell.")
 		fmt.Fprintln(os.Stderr, subHint)
 
-		wrapperHint := lipgloss.NewStyle().Foreground(ColorMuted).Italic(true).
-			Render("  Commands like bwenv allow/disallow/remove manage variables directly.")
-		fmt.Fprintln(os.Stderr, wrapperHint)
 	} else {
 		// The session produced during init belongs to this process, not the shell.
 		hint := lipgloss.NewStyle().Foreground(ColorMuted).
@@ -472,25 +471,21 @@ func printSuccessSummary(p provider.Provider, folder *provider.Folder, itemNames
 		fmt.Fprintf(os.Stderr, "  %s\n", hint)
 	}
 
-	printActivationInstructions(activationMode)
+	if activationMode != "shell" || config.Detailed() {
+		printActivationInstructions(activationMode)
+	}
 
 	fmt.Println()
 }
 
-// formatProviderName returns the provider name styled with the secondary color.
-func formatProviderName(name string) string {
-	return lipgloss.NewStyle().
-		Bold(true).
-		Foreground(ColorSecondary).
-		Render(name)
-}
-
 func printActivationInstructions(mode string) {
-	name := activationshell.DetectShell(os.Getenv("SHELL"))
+	name := shell.CurrentName()
 	switch mode {
 	case "shell":
-		PrintInfo("Recommended for Bash/Zsh/Fish: native hook, no additional CLI required.")
-		if name == "fish" {
+		PrintInfo("Recommended for Bash/Zsh/Fish/PowerShell: native hook, no additional CLI required.")
+		if name == "powershell" {
+			PrintInfo("Manual hook setup: bwenv hook powershell | Out-String | Invoke-Expression")
+		} else if name == "fish" {
 			PrintInfo("Manual hook setup: bwenv hook fish | source")
 		} else {
 			PrintInfo("Manual hook setup: eval \"$(bwenv hook " + name + ")\"")
@@ -515,5 +510,19 @@ func printActivationInstructions(mode string) {
 		if mode == "mise" {
 			PrintInfo("Trust the project once: mise trust")
 		}
+	}
+}
+
+func printSetupDetail(message string) {
+	if config.Detailed() {
+		PrintSuccess(message)
+	}
+}
+
+func printSetupStep(current, total int, message string) {
+	if config.Detailed() {
+		PrintStep(current, total, message)
+	} else if !config.Quiet() && (current == 2 || current == 3) {
+		PrintInfo(message)
 	}
 }
