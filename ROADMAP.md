@@ -1,7 +1,7 @@
 # bwenv Roadmap
 
 > **Project:** `s1ks1/bwenv`
-> **Current release:** `v3.0.0` (2026-10-08)
+> **Release being prepared:** `v3.1.0`; see [release verification and publication](docs/release-readiness.md).
 > **V2 maintenance baseline:** `v2.4.1`; downloads remain available and possible patches use the `v2` branch.
 > **Roadmap scope:** performance, architecture, security, activation model, DX, testing, CI/CD and future extensibility
 > **Primary goal:** make bwenv feel instant in normal shell usage while keeping secret handling safe and the project maintainable as it grows.

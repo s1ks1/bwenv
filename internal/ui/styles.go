@@ -5,6 +5,9 @@ package ui
 
 import (
 	"github.com/charmbracelet/lipgloss"
+	"github.com/s1ks1/bwenv/v3/internal/appearance"
+	"github.com/s1ks1/bwenv/v3/internal/config"
+	"strings"
 )
 
 // -- Color palette --
@@ -70,24 +73,20 @@ var (
 )
 
 // -- Status indicators --
-// These are prefixed icons for status messages. Emoji are used by default;
-// plain fallbacks are used when ShowEmoji is disabled.
+// Indicators use one configured icon family throughout the interface.
 
 var (
 	// CheckMark is a styled green success indicator.
-	CheckMark = SuccessText.Render(E("✅", "[OK]"))
+	CheckMark = SuccessText.Render(config.Icon("success"))
 
 	// CrossMark is a styled red failure indicator.
-	CrossMark = ErrorText.Render(E("❌", "[X]"))
+	CrossMark = ErrorText.Render(config.Icon("error"))
 
 	// WarningMark is a styled amber warning indicator.
-	WarningMark = WarningText.Render(E("⚠️", "[!]"))
+	WarningMark = WarningText.Render(config.Icon("warning"))
 
-	// InfoMark is a styled blue info indicator.
-	InfoMark = lipgloss.NewStyle().Foreground(ColorPrimary).Render(E("ℹ️", "[i]"))
-
-	// Arrow is a styled indicator for the currently selected item.
-	Arrow = lipgloss.NewStyle().Foreground(ColorPrimary).Bold(true).Render(E("👉", ">"))
+	// InfoMark is a styled muted info indicator.
+	InfoMark = Description.Render(config.Icon("info"))
 )
 
 // -- Box and container styles --
@@ -197,4 +196,64 @@ func Divider(width int) string {
 		line += "─"
 	}
 	return lipgloss.NewStyle().Foreground(ColorSubtle).Render(line)
+}
+
+// ApplyTheme refreshes all shared styles, including pre-rendered indicators.
+func ApplyTheme(name string) {
+	p := appearance.Theme(name)
+	ColorPrimary, ColorSecondary, ColorSuccess, ColorWarning, ColorError, ColorMuted, ColorSubtle = p.Primary, p.Secondary, p.Success, p.Warning, p.Error, p.Muted, p.Subtle
+	Title = Title.Foreground(ColorPrimary)
+	Subtitle = Subtitle.Foreground(ColorSecondary)
+	Description = Description.Foreground(ColorMuted)
+	SuccessText = SuccessText.Foreground(ColorSuccess)
+	WarningText = WarningText.Foreground(ColorWarning)
+	ErrorText = ErrorText.Foreground(ColorError)
+	CheckMark = SuccessText.Render(config.Icon("success"))
+	CrossMark = ErrorText.Render(config.Icon("error"))
+	WarningMark = WarningText.Render(config.Icon("warning"))
+	InfoMark = Description.Render(config.Icon("info"))
+	Banner = Banner.Foreground(ColorPrimary).BorderStyle(p.Border).BorderForeground(ColorSubtle)
+	StatusBox = StatusBox.BorderStyle(p.Border).BorderForeground(ColorSubtle)
+	SuccessBox = SuccessBox.Foreground(ColorSuccess).BorderStyle(p.Border).BorderForeground(ColorSuccess)
+	ErrorBox = ErrorBox.Foreground(ColorError).BorderStyle(p.Border).BorderForeground(ColorError)
+	WarningBox = WarningBox.Foreground(ColorWarning).BorderStyle(p.Border).BorderForeground(ColorWarning)
+	SelectedItem = SelectedItem.Foreground(ColorPrimary)
+	UnselectedItem = UnselectedItem.Foreground(ColorMuted)
+	SelectedItemDescription = SelectedItemDescription.Foreground(ColorPrimary)
+	UnselectedItemDescription = UnselectedItemDescription.Foreground(ColorMuted)
+	Prompt = Prompt.Foreground(ColorPrimary)
+	Cursor = Cursor.Foreground(ColorSecondary)
+	HelpKey = HelpKey.Foreground(ColorMuted)
+	HelpValue = HelpValue.Foreground(ColorMuted)
+}
+
+// selectionPrefix aligns rows using terminal columns, including wide emoji.
+// Without icons, text keeps keyboard focus visible even without color.
+func selectionPrefix(cfg config.Config, selected bool) string {
+	marker := cfg.Icon("arrow")
+	if marker == "" {
+		marker = "current:"
+	}
+	if !selected {
+		return strings.Repeat(" ", 3+lipgloss.Width(marker))
+	}
+	return "  " + Prompt.Render(marker) + " "
+}
+
+func selectionLabel(checked bool) string {
+	name, text := "unchecked", "off"
+	if checked {
+		name, text = "checked", "on "
+	}
+	if icon := Icon(name); icon != "" {
+		return icon
+	}
+	return text
+}
+
+func searchPrompt() string {
+	if icon := iconPrefix("search"); icon != "" {
+		return "  " + icon
+	}
+	return "  Search: "
 }

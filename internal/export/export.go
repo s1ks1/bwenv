@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/s1ks1/bwenv/v3/internal/activation"
@@ -20,7 +21,6 @@ import (
 	"github.com/s1ks1/bwenv/v3/internal/output"
 	"github.com/s1ks1/bwenv/v3/internal/project"
 	"github.com/s1ks1/bwenv/v3/internal/provider"
-	"github.com/s1ks1/bwenv/v3/internal/shell"
 )
 
 // Activate prepares the nearest project's activation artifact and reports the
@@ -44,8 +44,8 @@ func ActivateShell(shellName string) (backend string, err error) {
 	if err := os.Chdir(root); err != nil {
 		return "", fmt.Errorf("enter project %s: %w", root, err)
 	}
-	if cfg, err := project.Load(".bwenv.toml"); err == nil && cfg.Activation.Disabled {
-		return "", fmt.Errorf("project is disabled; run bwenv allow or bwenv login")
+	if err := project.CheckEnabled("."); err != nil {
+		return "", err
 	}
 
 	activator, err := activation.ForProject()
@@ -68,13 +68,10 @@ func ActivateShell(shellName string) (backend string, err error) {
 	if !activator.Available() {
 		return "", fmt.Errorf("%s backend is not installed", activator.Name())
 	}
-	if err := activator.Approve(); err != nil {
-		return "", err
-	}
 	return activator.Name(), nil
 }
 
-// Deactivate revokes the nearest project's activation and prints "unset VAR"
+// Deactivate restores the current shell and prints "unset VAR"
 // statements so the caller's shell restores its previous environment. It is
 // idempotent: deactivating an inactive project clears nothing and succeeds.
 func Deactivate() ([]string, error) { return DeactivateShell("bash") }
@@ -96,7 +93,18 @@ func DeactivateShell(shellName string) ([]string, error) {
 	if err := os.Chdir(root); err != nil {
 		return nil, fmt.Errorf("enter project %s: %w", root, err)
 	}
-	return DisallowAndUnset()
+	// Runtime deactivation never changes persistent project approval.
+	var names []string
+	if a, err := activation.ForProject(); err == nil {
+		if emitter, ok := a.(activation.Emitter); !ok || !emitter.EmitsExports() {
+			names = loadCachedVarNames()
+		}
+	}
+	for _, name := range names {
+		fmt.Print(unassignment(name, shellName))
+	}
+	fmt.Print(unassignment(manifestVariable, shellName))
+	return names, nil
 }
 
 // enterProjectRoot keeps explicit project commands consistent with activation
@@ -112,17 +120,13 @@ func enterProjectRoot() error {
 	return nil
 }
 
-// AllowAndExport is the handler for `eval "$(bwenv allow)"`. It:
-//  1. Resolves the canonical project config (or a legacy direnv project).
-//  2. Authenticates (may prompt for password ONCE).
-//  3. Fetches secrets and prints export lines to stdout.
-//  4. Exports BW_SESSION to the current shell, never to a project file.
-//  5. Approves the selected activation backend.
+// AllowAndExport explicitly approves the project and loads variables only when
+// an existing session is usable. It never prompts or clears a shell lock.
 func AllowAndExport() (providerSlug string, folderName string, err error) {
-	return authAndExport()
+	return authAndExport(true)
 }
 
-func authAndExport() (providerSlug string, folderName string, err error) {
+func authAndExport(approve bool) (providerSlug string, folderName string, err error) {
 	if err := enterProjectRoot(); err != nil {
 		return "", "", err
 	}
@@ -141,14 +145,26 @@ func authAndExport() (providerSlug string, folderName string, err error) {
 
 	// direnv approval only trusts the file; it does not evaluate it. Fail before
 	// authentication or shell output, so wrappers cannot apply a partial result.
-	if err := activator.Approve(); err != nil {
-		return providerSlug, folderName, fmt.Errorf("%s approval failed: %w", activator.Name(), err)
+	if approve {
+		if err := activator.Approve(); err != nil {
+			return providerSlug, folderName, fmt.Errorf("%s approval failed: %w", activator.Name(), err)
+		}
+	} else if err := project.CheckEnabled("."); err != nil {
+		return providerSlug, folderName, err
+	}
+	if approve && os.Getenv(lockedVariable) != "" {
+		output.Info("Project approved · shell is locked; run bwenv login")
+		return providerSlug, folderName, nil
 	}
 
 	// Step 2: Authenticate and export secrets. This is the one-and-only
 	// place the user may be prompted for their master password.
-	session, exportErr := exportSecretsForShell(ctx, providerSlug, folderName, source.FolderID, source.ItemIDs, true, currentShell(), activator.Name() == "shell", false)
+	session, exportErr := exportSecretsForShell(ctx, providerSlug, folderName, source.FolderID, source.ItemIDs, !approve, currentShell(), activator.Name() == "shell", false)
 	if exportErr != nil {
+		if approve && (errors.Is(exportErr, provider.ErrNotAuthenticated) || errors.Is(exportErr, provider.ErrSessionExpired)) {
+			output.Info("Project approved · run bwenv login to load variables")
+			return providerSlug, folderName, nil
+		}
 		return providerSlug, folderName, fmt.Errorf("export failed: %w", exportErr)
 	}
 
@@ -161,6 +177,17 @@ func authAndExport() (providerSlug string, folderName string, err error) {
 	for _, name := range []string{lockedVariable, "_BWENV_LOGIN_REQUIRED", "_bwenv_active_root", "_bwenv_attempted_root", "_bwenv_attempted_session"} {
 		fmt.Print(unassignment(name, currentShell()))
 	}
+	if activator.Name() == "shell" {
+		if token, err := project.RuntimeFingerprint("."); err == nil {
+			fmt.Print(assignment("_bwenv_active_root", token, currentShell()))
+			fmt.Print(assignment("_bwenv_attempted_root", token, currentShell()))
+			currentSession := session
+			if currentSession == "" {
+				currentSession = os.Getenv("BW_SESSION")
+			}
+			fmt.Print(assignment("_bwenv_attempted_session", currentSession, currentShell()))
+		}
+	}
 
 	userCfg, _ := config.Load()
 	if activator.Name() == "direnv" && !userCfg.ShowDirenvOutput {
@@ -168,27 +195,28 @@ func authAndExport() (providerSlug string, folderName string, err error) {
 		fmt.Print(assignment("DIRENV_WARN_TIMEOUT", "10m", currentShell()))
 	}
 
+	if approve {
+		output.Success("Project approved · variables loaded")
+	}
 	return providerSlug, folderName, nil
 }
 
-// LoginAndExport is the handler for `eval "$(bwenv login)"`. It:
-//  1. Resolves the configured project source.
-//  2. Authenticates interactively (may prompt for master password).
-//  3. Fetches secrets and prints export lines to stdout.
-//  4. Exports the fresh BW_SESSION only to the current shell.
-//  5. Approves the configured activation backend.
-//
-// This is functionally identical to AllowAndExport but semantically different:
-// it's the recovery path when a session expires, while AllowAndExport is the
-// initial approval path. Having a distinct "login" command makes the UX clearer.
+// LoginAndExport authenticates and loads the approved project into this shell.
+// It never changes project approval.
 func LoginAndExport() (providerSlug string, folderName string, err error) {
-	return authAndExport()
+	return authAndExport(false)
 }
 
 // Refresh syncs providers that support it and asks the activation backend to
 // reload the current project's environment. Secret values are not written.
 func Refresh() (providerName string, synced bool, err error) {
 	if err := enterProjectRoot(); err != nil {
+		return "", false, err
+	}
+	if os.Getenv(lockedVariable) != "" {
+		return "", false, fmt.Errorf("shell is locked; run bwenv login")
+	}
+	if err := project.CheckEnabled("."); err != nil {
 		return "", false, err
 	}
 	ctx := context.Background()
@@ -258,6 +286,7 @@ func DisallowAndUnset() ([]string, error) {
 		fmt.Print(unassignment(name, currentShell()))
 	}
 
+	fmt.Print(unassignment(manifestVariable, currentShell()))
 	return varNames, nil
 }
 
@@ -285,6 +314,7 @@ func RemoveAndUnset() (bool, []string, error) {
 			}
 			return removed, names, restoreErr
 		}
+		fmt.Print(unassignment(manifestVariable, currentShell()))
 		// Print unsets even when metadata cleanup fails after .envrc was removed.
 		for _, name := range varNames {
 			fmt.Print(unassignment(name, currentShell()))
@@ -415,8 +445,21 @@ func ExportQuiet(ctx context.Context, providerSlug, folderName, folderID string,
 	return err
 }
 
+// ExportForShell emits the requested dialect. PowerShell's parent-shell export
+// also remembers originals; generated POSIX scripts keep their existing contract.
+func ExportForShell(ctx context.Context, providerSlug, folderName, folderID string, itemIDs []string, shellName string, quiet bool) error {
+	if err := validateShell(shellName); err != nil {
+		return err
+	}
+	remember := shellName == "powershell" || shellName == "pwsh"
+	// The CLI reports returned errors once. Low-level legacy callers retain
+	// their own diagnostics; this path suppresses those duplicates.
+	_, err := exportSecretsForShell(ctx, providerSlug, folderName, folderID, itemIDs, false, shellName, remember, quiet, true)
+	return err
+}
+
 // ExportInteractive is like Export but allows interactive authentication
-// (prompting for a master password). This is used by "bwenv allow" where
+// (prompting for a master password). This is used by "bwenv login" where
 // the user explicitly runs bwenv and expects to enter their password once.
 // Returns the session token so the caller can propagate it.
 func ExportInteractive(ctx context.Context, providerSlug string, folderName string, itemIDs []string) (string, error) {
@@ -430,9 +473,9 @@ func exportSecrets(ctx context.Context, providerSlug string, folderName string, 
 	return exportSecretsForShell(ctx, providerSlug, folderName, folderID, itemIDs, interactive, "bash", false, false)
 }
 
-func exportSecretsForShell(ctx context.Context, providerSlug string, folderName string, folderID string, itemIDs []string, interactive bool, shellName string, remember bool, quiet bool) (string, error) {
+func exportSecretsForShell(ctx context.Context, providerSlug string, folderName string, folderID string, itemIDs []string, interactive bool, shellName string, remember bool, quiet bool, silentErrors ...bool) (string, error) {
 	reportError := printExportError
-	if quiet || interactive || remember {
+	if quiet || interactive || remember || (len(silentErrors) > 0 && silentErrors[0]) {
 		reportError = func(string, error) {}
 	}
 	if !interactive && os.Getenv(lockedVariable) != "" {
@@ -465,7 +508,7 @@ func exportSecretsForShell(ctx context.Context, providerSlug string, folderName 
 	}
 	var session string
 	if interactive {
-		// Interactive mode (bwenv allow): may prompt for master password.
+		// Interactive login may prompt for a master password.
 		session, err = auth.Authenticate(ctx)
 	} else {
 		// Non-interactive mode never probes, prompts, or syncs. The requested
@@ -522,40 +565,79 @@ func exportSecretsForShell(ctx context.Context, providerSlug string, folderName 
 		return session, fmt.Errorf("failed to get secrets from folder %q: %w", folderName, err)
 	}
 
+	varNames, err := validatedNames(secrets)
+	if err != nil {
+		reportError("Invalid variable", err)
+		return session, err
+	}
+	values := make([]string, 0, len(secrets))
 	for _, secret := range secrets {
-		if strings.ContainsRune(secret.Value, 0) {
-			err := fmt.Errorf("provider returned a value containing a NUL byte")
-			reportError("Invalid variable", err)
+		values = append(values, secret.Value)
+		if remember {
+			if value, ok := os.LookupEnv(environmentKey(secret.Key)); ok {
+				values = append(values, value)
+			}
+		}
+	}
+	if remember && os.Getenv(stateVariable) != "" {
+		state, err := decodeState(os.Getenv(stateVariable))
+		if err != nil {
 			return session, err
 		}
-		if !validName(shell.SanitizeKey(secret.Key)) {
-			err := fmt.Errorf("provider returned a reserved environment variable name")
-			reportError("Invalid variable", err)
-			return session, err
+		for _, value := range state.Values {
+			if value != nil {
+				values = append(values, *value)
+			}
 		}
+	}
+	guard, err := powerShellValueGuard(values, shellName)
+	if err != nil {
+		return session, err
+	}
+	manifest, err := makeManifest(varNames, activation.Source{ProviderSlug: providerSlug, FolderName: targetFolder.Name, FolderID: targetFolder.ID, ItemIDs: itemIDs})
+	if err != nil {
+		return session, err
 	}
 	if remember {
 		state, err := rememberState(secrets)
 		if err != nil {
 			return session, err
 		}
+		fmt.Print(guard)
+		guard = ""
+		if encoded, ok := os.LookupEnv(stateVariable); ok {
+			previous, _ := decodeState(encoded) // rememberState validated it above.
+			active := map[string]bool{}
+			for _, secret := range secrets {
+				active[environmentKey(secret.Key)] = true
+			}
+			for _, name := range sortedStateNames(previous) {
+				if !active[name] {
+					if value := previous.Values[name]; value != nil {
+						fmt.Print(assignment(name, *value, shellName))
+					} else {
+						fmt.Print(unassignment(name, shellName))
+					}
+				}
+			}
+		}
 		fmt.Print(assignment(stateVariable, state, shellName))
 	}
 
 	// A hook may reload immediately after login. Report only changed values.
+	fmt.Print(guard)
 	changed := false
-	// Collect variable names for the summary (before printing export lines).
-	varNames := make([]string, 0, len(secrets))
 
 	// Print each secret as an export statement to stdout.
 	// direnv will eval this output to set the environment variables.
 	for _, s := range secrets {
-		key := shell.SanitizeKey(s.Key)
+		key := environmentKey(s.Key)
 		value, exists := os.LookupEnv(key)
 		changed = changed || !exists || value != s.Value
 		fmt.Print(assignment(key, s.Value, shellName))
-		varNames = append(varNames, key)
 	}
+
+	fmt.Print(assignment(manifestVariable, manifest, shellName))
 
 	// Cache variable names so disallow/remove can unset them later
 	// without needing to re-authenticate with the provider.
@@ -564,7 +646,7 @@ func exportSecretsForShell(ctx context.Context, providerSlug string, folderName 
 	// Print a concise summary to stderr so the user sees what happened.
 	// This goes to stderr to avoid polluting the eval'd stdout.
 	// Controlled by the ShowExportSummary config preference.
-	if !quiet && userCfg.ShowExportSummary && (interactive || changed) {
+	if !quiet && userCfg.ShowExportSummary && !config.Quiet() && (interactive || (changed && config.Detailed())) {
 		printExportSummary(p.Name(), folderName, varNames)
 	}
 
@@ -582,11 +664,7 @@ func PreviewSecrets(ctx context.Context, p provider.SecretFetcher, session strin
 		return nil, err
 	}
 
-	names := make([]string, 0, len(secrets))
-	for _, s := range secrets {
-		names = append(names, shell.SanitizeKey(s.Key))
-	}
-	return names, nil
+	return validatedNames(secrets)
 }
 
 // PreviewSecretsByIDs fetches secrets only from specific items and returns
@@ -598,10 +676,27 @@ func PreviewSecretsByIDs(ctx context.Context, p provider.SecretFetcher, session 
 		return nil, err
 	}
 
-	names := make([]string, 0, len(secrets))
-	for _, s := range secrets {
-		names = append(names, shell.SanitizeKey(s.Key))
+	return validatedNames(secrets)
+}
+
+// Validate before emitting any shell code or saving a successful setup.
+func validatedNames(secrets []provider.Secret) ([]string, error) {
+	seen := map[string]bool{}
+	var names []string
+	for _, secret := range secrets {
+		if strings.ContainsRune(secret.Value, 0) {
+			return nil, fmt.Errorf("provider returned a value containing a NUL byte")
+		}
+		name := environmentKey(secret.Key)
+		if !validName(name) {
+			return nil, fmt.Errorf("provider returned a reserved environment variable name")
+		}
+		if !seen[name] {
+			names = append(names, name)
+			seen[name] = true
+		}
 	}
+	sort.Strings(names)
 	return names, nil
 }
 

@@ -1,0 +1,68 @@
+name: Installation channels
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable tag to distribute (for example v3.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  attestations: read
+
+concurrency:
+  group: installation-channels
+  cancel-in-progress: false
+
+jobs:
+  distribute:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'release'
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require both channel credentials
+        env:
+          HOMEBREW_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          SCOOP_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+        run: |
+          test -n "$HOMEBREW_TOKEN" || { echo 'Set HOMEBREW_TAP_TOKEN in the release environment'; exit 1; }
+          test -n "$SCOOP_TOKEN" || { echo 'Set SCOOP_BUCKET_TOKEN in the release environment'; exit 1; }
+      - name: Download and verify the latest published stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v3\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$RELEASE_TAG"
+          git merge-base --is-ancestor "$RELEASE_TAG" origin/main
+          mkdir assets
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir assets
+          python3 scripts/verify-release.py assets
+          SOURCE_SHA="$(git rev-list -n 1 "$RELEASE_TAG")"
+          for asset in assets/*; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$RELEASE_TAG" --source-digest "$SOURCE_SHA" \
+              --deny-self-hosted-runners
+          done
+          python3 scripts/package-manifests.py generate assets "$RELEASE_TAG" manifests
+      - name: Update Homebrew tap
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: python3 scripts/package-manifests.py publish homebrew manifests "$RELEASE_TAG"
+      - name: Update Scoop bucket
+        env:
+          GH_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: python3 scripts/package-manifests.py publish scoop manifests "$RELEASE_TAG"

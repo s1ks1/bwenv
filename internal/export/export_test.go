@@ -425,6 +425,7 @@ func (*canonicalTestBackend) Resolve() (activation.Source, error) {
 }
 
 func TestLoginAndExportUsesCanonicalProjectAndKeepsSessionInShellOutput(t *testing.T) {
+	t.Setenv("_BWENV_SHELL", "bash")
 	p := &mockProvider{
 		name:         "Mock",
 		secretsByIDs: []provider.Secret{{Key: "API_KEY", Value: "secret-value"}},

@@ -12,6 +12,7 @@ shell. Project files contain references, never credentials or decrypted values.
 | `internal/buildinfo` | Shared release/module/VCS version resolution |
 | `internal/export` | Activation/login/refresh orchestration, shell rendering and variable-name metadata |
 | `internal/project` | Validated, versioned `.bwenv.toml` and project-root discovery |
+| `internal/appearance` | Shared theme palettes, borders and output detail choices |
 | `internal/activation` | Activator registry and canonical source resolver |
 | `internal/activation/{shell,direnv,mise}` | Hook artifacts, installation, approval and reload controls |
 | `internal/provider` and provider subpackages | Capability interfaces, typed errors and provider-specific retrieval |
@@ -23,6 +24,9 @@ shell. Project files contain references, never credentials or decrypted values.
 The normal export path does not prompt or sync. A stable FolderID avoids folder
 lookup; selected Bitwarden items use one list operation. Login can authenticate
 interactively, preserves selection, and emits the session for the shell wrapper.
+Project approval is explicit local state, separate from login and runtime
+deactivation. Local locks make no provider calls. A shell-local manifest tracks
+only the names and project fingerprint used by `list`; it never stores values.
 Direnv approval fails before any result is emitted.
 
 Shell and mise share `activation.ResolveFromProjectConfig`; adapters do not fetch
@@ -36,4 +40,5 @@ authentication status. Release builds target `cmd/bwenv`; root builds remain
 compatible with existing installation instructions.
 
 The optional local agent and memory-only warm cache belong to PER-22/PER-23. See the
-[workflow review](workflow-review.md) for current behavioral gaps and delivery order.
+[simplification plan](simplification-plan.md) for the current workflow and verification
+scope. The [workflow review](workflow-review.md) records the earlier baseline.

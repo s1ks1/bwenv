@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -13,11 +12,12 @@ import (
 	_ "github.com/s1ks1/bwenv/v3/internal/activation/mise"
 	"github.com/s1ks1/bwenv/v3/internal/activation/shell"
 	"github.com/s1ks1/bwenv/v3/internal/benchmark"
+	"github.com/s1ks1/bwenv/v3/internal/config"
 	"github.com/s1ks1/bwenv/v3/internal/export"
 	"github.com/s1ks1/bwenv/v3/internal/project"
 	"github.com/s1ks1/bwenv/v3/internal/provider"
 	_ "github.com/s1ks1/bwenv/v3/internal/provider/all"
-	"github.com/s1ks1/bwenv/v3/internal/session"
+	runshell "github.com/s1ks1/bwenv/v3/internal/shell"
 	"github.com/s1ks1/bwenv/v3/internal/ui"
 )
 
@@ -26,12 +26,16 @@ type Request struct {
 	Command, Version, Provider, Folder, FolderID, Project, Activation, Shell string
 	Items                                                                    []string
 	Quiet, ShellOnly, Fingerprint, DryRun                                    bool
+	All                                                                      bool
+	HelpCommand                                                              string
 }
 
 // Run coordinates a command and returns its process exit status.
 func Run(request Request) int {
+	cfg, _ := config.Load()
+	ui.ApplyTheme(cfg.Theme)
 	if request.Shell == "" || request.Shell == "auto" {
-		request.Shell = shell.DetectShell(os.Getenv("SHELL"))
+		request.Shell = runshell.CurrentName()
 	}
 	switch request.Command {
 	case "benchmark":
@@ -50,6 +54,17 @@ func Run(request Request) int {
 		return runConfig(request)
 	case "logout":
 		return runLogout(request)
+	case "lock":
+		return runLock(request)
+	case "list":
+		names, err := export.ActiveNames()
+		if err != nil {
+			ui.PrintError("List unavailable", err)
+			return 1
+		}
+		for _, name := range names {
+			fmt.Println(name)
+		}
 	case "login":
 		return runLogin(request)
 	case "refresh":
@@ -75,7 +90,7 @@ func Run(request Request) int {
 	case "examples":
 		ui.PrintExamples(request.Version)
 	case "help":
-		ui.PrintUsage(request.Version)
+		ui.PrintHelp(request.Version, request.HelpCommand, request.All)
 	default:
 		ui.PrintError("Unknown command", fmt.Errorf("%s", request.Command))
 		return 1
@@ -140,13 +155,14 @@ func runExport(request Request) int {
 		folder = projectConfig.Project.FolderName
 		folderID = projectConfig.Project.FolderID
 		itemIDs = projectConfig.Project.Items
-		if projectConfig.Activation.Disabled {
+		if err := project.CheckEnabled(projectPath); err != nil {
 			if request.Quiet {
 				return 0
 			}
-			ui.PrintError("Export disabled", fmt.Errorf("run bwenv allow or bwenv login to enable this project"))
+			ui.PrintError("Export unavailable", err)
 			return 1
 		}
+
 		// Generated scripts can be sourced from another directory. Runtime
 		// variable-name metadata belongs to the referenced project, not that cwd.
 		info, err := os.Stat(projectPath)
@@ -171,16 +187,18 @@ func runExport(request Request) int {
 	}
 
 	quiet := request.Quiet
-	exportFunc := export.ExportWithFolderID
-	if quiet {
-		exportFunc = export.ExportQuiet
+	shellName := request.Shell
+	if shellName == "auto" {
+		shellName = runshell.CurrentName()
 	}
-	if err := exportFunc(context.Background(), providerSlug, folder, folderID, itemIDs); err != nil {
+	if err := export.ExportForShell(context.Background(), providerSlug, folder, folderID, itemIDs, shellName, quiet); err != nil {
 		// Quiet hooks signal authentication failures to their parent shell.
 		if quiet && (errors.Is(err, provider.ErrNotAuthenticated) || errors.Is(err, provider.ErrSessionExpired)) {
 			return 2
 		}
-		// Export already reports other failures on stderr.
+		if !quiet {
+			ui.PrintError("Export failed", err)
+		}
 		return 1
 	}
 	return 0
@@ -191,6 +209,17 @@ func runAllow(request Request) int {
 	isTTY := fi != nil && (fi.Mode()&os.ModeCharDevice) != 0
 
 	if isTTY {
+		root, err := project.FindRoot(".")
+		if err != nil {
+			ui.PrintError("Allow failed", err)
+			return 1
+		}
+		if root != "" {
+			if err := os.Chdir(root); err != nil {
+				ui.PrintError("Allow failed", err)
+				return 1
+			}
+		}
 		// Direct invocation without the shell wrapper.
 		// Don't print secrets to the terminal — just approve .envrc.
 		//
@@ -209,7 +238,7 @@ func runAllow(request Request) int {
 			return 1
 		}
 		ui.PrintSuccess(fmt.Sprintf("Project approved · %s / %s", source.ProviderSlug, source.FolderName))
-		ui.PrintInfo(`Run 'eval "$(bwenv login)"' (Bash/Zsh) or 'bwenv login | source' (Fish) to load variables.`)
+		printShellSetupHint("login")
 	} else {
 		// Pipe mode (via shell wrapper or manual eval) — approve + export.
 		_, _, err := export.AllowAndExport()
@@ -254,21 +283,34 @@ func runConfig(request Request) int {
 	return 0
 }
 
+func runLock(request Request) int { return runShellLock(request, false) }
+
 func runLogout(request Request) int {
+	ui.PrintWarning("logout is deprecated and locks provider sessions globally · use lock for this shell")
+	return runShellLock(request, true)
+}
+
+func runShellLock(request Request, global bool) int {
 	fi, _ := os.Stdout.Stat()
 	if fi != nil && fi.Mode()&os.ModeCharDevice != 0 {
-		if err := session.LockAll(context.Background()); err != nil {
-			ui.PrintError("Lock failed", err)
-			return 1
+		if global {
+			if err := export.LogoutProviders(context.Background()); err != nil {
+				ui.PrintError("Logout failed", err)
+				return 1
+			}
 		}
-		ui.PrintInfo(`Logout requested · use the shell wrapper or eval "$(bwenv lock)" to clear this shell`)
+		printShellSetupHint("lock")
 		return 0
 	}
-	if _, err := export.LockAndUnset(context.Background(), request.Shell); err != nil {
+	lock := export.LockAndUnset
+	if global {
+		lock = export.LogoutAndUnset
+	}
+	if _, err := lock(context.Background(), request.Shell); err != nil {
 		ui.PrintError("Lock incomplete", err)
 		return 1
 	}
-	ui.PrintSuccess("Shell environment cleared · automatic loading locked")
+	ui.PrintSuccess("Shell locked · run bwenv login to resume")
 	return 0
 }
 
@@ -277,7 +319,7 @@ func runLogin(request Request) int {
 	isTTY := fi != nil && (fi.Mode()&os.ModeCharDevice) != 0
 
 	if isTTY {
-		ui.PrintInfo(`Run 'eval "$(bwenv login)"' (Bash/Zsh) or 'bwenv login | source' (Fish) to set the session in this shell.`)
+		printShellSetupHint("login")
 	} else {
 		// Pipe mode (via shell wrapper or manual eval) — authenticate + export.
 		_, _, err := export.LoginAndExport()
@@ -295,10 +337,7 @@ func runRefresh(request Request) int {
 		ui.PrintError("Refresh failed", err)
 		return 1
 	}
-	if cfg, err := project.Load(".bwenv.toml"); err == nil && cfg.Activation.Disabled {
-		ui.PrintInfo(providerName + " refreshed · project remains disabled")
-		return 0
-	}
+
 	if activator, aerr := activation.ForProject(); aerr == nil {
 		if emitter, ok := activator.(activation.Emitter); ok && emitter.EmitsExports() {
 			info, _ := os.Stdout.Stat()
@@ -342,7 +381,9 @@ func runDeactivate(request Request) int {
 		ui.PrintError("Deactivate failed", err)
 		return 1
 	}
-	ui.PrintSuccess(fmt.Sprintf("Project deactivated · %d variables restored", len(varNames)))
+	if !request.Quiet {
+		ui.PrintSuccess(fmt.Sprintf("Project deactivated · %d variables restored", len(varNames)))
+	}
 	return 0
 }
 
@@ -355,18 +396,18 @@ func runRoot(request Request) int {
 		shellOnly, fingerprint := request.ShellOnly, request.Fingerprint
 		if shellOnly {
 			cfg, err := project.Load(root)
-			if err != nil || cfg.Activation.Mode != "shell" || cfg.Activation.Disabled {
+			if err != nil || cfg.Activation.Mode != "shell" || project.CheckEnabled(root) != nil || os.Getenv("_BWENV_LOCKED") != "" {
 				return 0
 			}
 		}
 		if fingerprint {
-			data, err := os.ReadFile(filepath.Join(root, ".bwenv.toml"))
+			token, err := project.RuntimeFingerprint(root)
 			if err != nil {
 				return 1
 			}
 			// The hook compares this opaque token to detect selection changes
 			// even when the user stays in the same project directory.
-			fmt.Printf("%s:%x\n", root, sha256.Sum256(data))
+			fmt.Println(token)
 			return 0
 		}
 		fmt.Println(root)
@@ -377,7 +418,7 @@ func runRoot(request Request) int {
 func runHook(request Request) int {
 	name := request.Shell
 	if name == "" || name == "auto" {
-		name = shell.DetectShell(os.Getenv("SHELL"))
+		name = runshell.CurrentName()
 	}
 
 	snippet, err := shell.Hook(name)
@@ -412,4 +453,13 @@ func runMigrate(request Request) int {
 	}
 	fmt.Print(result)
 	return 0
+}
+
+func printShellSetupHint(command string) {
+	if runshell.CurrentName() == "powershell" {
+		ui.PrintInfo("Load shell integration: bwenv hook powershell | Out-String | Invoke-Expression")
+		ui.PrintInfo("Then run bwenv " + command)
+		return
+	}
+	ui.PrintInfo("Use eval \"$(bwenv " + command + ")\" (Bash/Zsh) or bwenv " + command + " | source (Fish)")
 }

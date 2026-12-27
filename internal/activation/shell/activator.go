@@ -34,7 +34,7 @@ func (a *Activator) Detect() activation.Status {
 	}
 	display := runshell.ShortenHomePath(rc)
 
-	content, err := os.ReadFile(rc)
+	content, err := runshell.ReadRCText(rc)
 	if err != nil {
 		return activation.Status{Installed: true, Detail: "shell hook not installed in " + display}
 	}
@@ -46,7 +46,7 @@ func (a *Activator) Detect() activation.Status {
 
 // Render returns the shell hook snippet for the current shell.
 func (a *Activator) Render(activation.Config) ([]byte, error) {
-	snippet, err := Hook(DetectShell(os.Getenv("SHELL")))
+	snippet, err := Hook(runshell.CurrentName())
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (a *Activator) Render(activation.Config) ([]byte, error) {
 
 // Install appends the hook to the user's shell RC file. It is idempotent.
 func (a *Activator) Install(cfg activation.Config) error {
-	snippet, err := Hook(DetectShell(os.Getenv("SHELL")))
+	snippet, err := Hook(runshell.CurrentName())
 	if err != nil {
 		return err
 	}
@@ -65,7 +65,7 @@ func (a *Activator) Install(cfg activation.Config) error {
 	}
 	display := runshell.ShortenHomePath(rc)
 
-	content, err := os.ReadFile(rc)
+	content, err := runshell.ReadRCText(rc)
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("could not read %s: %w", display, err)
 	}
@@ -80,11 +80,7 @@ func (a *Activator) Install(cfg activation.Config) error {
 			}
 			end += start + len(lastLine)
 			updated := string(content[:start]) + strings.TrimSpace(snippet) + "\n" + string(content[end:])
-			info, err := os.Stat(rc)
-			if err != nil {
-				return err
-			}
-			if err := os.WriteFile(rc, []byte(updated), info.Mode().Perm()); err != nil {
+			if err := runshell.WriteRCText(rc, []byte(updated)); err != nil {
 				return err
 			}
 		}
@@ -95,13 +91,12 @@ func (a *Activator) Install(cfg activation.Config) error {
 	if err := os.MkdirAll(filepath.Dir(rc), 0755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(rc, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-	if err != nil {
-		return fmt.Errorf("could not write to %s: %w", display, err)
+	// A standalone wrapper may have been installed before the native hook.
+	// The PowerShell hook includes it, so keep one copy in the profile.
+	if runshell.CurrentName() == "powershell" {
+		content = []byte(strings.ReplaceAll(string(content), strings.TrimSpace(runshell.PowerShellWrapper), ""))
 	}
-	defer f.Close()
-
-	if _, err := f.WriteString("\n" + snippet + "\n"); err != nil {
+	if err := runshell.WriteRCText(rc, append(content, []byte("\n"+snippet+"\n")...)); err != nil {
 		return fmt.Errorf("failed to append the shell hook to %s: %w", display, err)
 	}
 	return activation.WriteProject(cfg, a.Name())
@@ -116,7 +111,7 @@ func (a *Activator) Resolve() (activation.Source, error) {
 	return activation.ResolveFromProjectConfig()
 }
 
-// Approval is stored in canonical metadata; the hook reacts to config changes.
-func (a *Activator) Approve() error   { return project.SetDisabled(".bwenv.toml", false) }
-func (a *Activator) Unapprove() error { return project.SetDisabled(".bwenv.toml", true) }
+// Approval is local machine state and becomes invalid when project sources change.
+func (a *Activator) Approve() error   { return project.SetApproval(".bwenv.toml", true) }
+func (a *Activator) Unapprove() error { return project.SetApproval(".bwenv.toml", false) }
 func (a *Activator) Reload() error    { return nil }

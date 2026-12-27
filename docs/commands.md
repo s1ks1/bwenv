@@ -4,33 +4,40 @@
 
 Syntax: `bwenv COMMAND [OPTIONS]`. Run `bwenv help` or `bwenv examples` for terminal
 help. Flags go after the command; unexpected flags/arguments return an error.
-`bwenv COMMAND --help` displays the general help. There is no global verbosity
-flag, shell-persisted session store or daemon in the current implementation.
+`bwenv COMMAND --help` displays contextual help. `bwenv help --all` includes
+maintenance and integration commands. Set output detail through `bwenv config`;
+there is no global verbosity flag, persistent credential store or daemon.
 
 ## User commands
 
 | Command | Behavior | Options |
 | --- | --- | --- |
 | `init` | Interactive provider/folder/item setup and hook installation | `--activation shell\|direnv\|mise` |
-| `login` | Authenticate, enable and load the nearest project through the wrapper | None |
-| `allow` | Approve, authenticate if needed and load through the wrapper | None |
+| `login` | Authenticate and load the nearest approved project; resume a shell lock | None |
+| `list` | Print sorted, unique names loaded for this project in the current shell; no values or provider calls | None |
+| `allow` | Approve locally; load only with existing authentication and an unlocked shell, otherwise show the login step | None |
 | `disallow` | Disable the nearest project and restore/clear its managed variables | None |
 | `remove` | Remove canonical config and backend's generated artifacts; restore/clear variables | None |
-| `refresh` | Explicit provider sync/reload; preserves disabled projects | `--shell bash\|zsh\|fish` for shell-code output |
-| `lock` / `logout` | Lock/sign out available providers and clear invoking-shell credentials through wrapper | `--shell bash\|zsh\|fish` |
-| `status` | Project/provider/session/preference overview, with masked credentials | None |
+| `refresh` | Explicit provider sync/reload; preserves disabled projects | `--shell bash\|zsh\|fish\|powershell` for shell-code output |
+| `lock` | Clear invoking-shell credentials/managed variables and pause automatic loading; no provider calls | `--shell bash\|zsh\|fish\|powershell` |
+| `logout` | Deprecated provider-wide lock/signout plus local cleanup | `--shell bash\|zsh\|fish\|powershell` |
+| `status` | Local project state and one next action; no provider calls | None |
 | `doctor` | Safe setup checks with suggested fixes; non-zero when required checks fail | None |
 | `config` | Edit and save user preferences | None |
 | `migrate` | Convert a supported legacy generated `.envrc` to canonical metadata | `--dry-run` |
 | `benchmark` | Report provider timings, subprocess counts and variable count, without values | Provider selection flags below |
 | `examples` | Terminal examples | None |
 | `version` | Application version | Also `--version` or `-v` |
-| `help` | General help | Also `--help`, `-h`, or no command |
+| `help` | Everyday commands | `--all`; also `--help`, `-h`, or no command |
 
 `remove` leaves shared shell RC integration installed. For mise it removes its
 generated source script/block while preserving unrelated settings. None of these
-commands deletes your password manager items. Lock cleanup applies even if a
-provider lock fails, but the wrapper preserves the failure exit status.
+commands deletes your password manager items. Deprecated `logout` applies cleanup
+even if provider locking fails, preserving the failure exit status. `lock` affects
+only the invoking shell; other terminals and running applications keep their copies.
+
+`list` needs variables loaded through the current integration. It does not infer
+active state from a disk cache. Re-run login after upgrading old shell integration.
 
 ## Export
 
@@ -56,11 +63,19 @@ authentication; it does not prompt or sync.
 | `--folder-id ID` | Avoid folder lookup using a known stable ID |
 | `--items ID1,ID2` | Restrict to these item IDs; omitted means all items |
 | `--quiet` | Suppress automatic export messages; used by generated hooks |
+| `--shell bash\|zsh\|fish\|powershell` | Raw output dialect; default `bash`. `pwsh` aliases `powershell`; `auto` uses the current integration context |
 
-Disabled project exports fail explicitly; quiet disabled exports succeed with no
-assignments. Output dialect follows the shell environment; generated mise scripts
-use Bash. For raw Fish output, set `SHELL` to your Fish executable if the inherited
-value does not match the shell evaluating it.
+Project exports require local approval. Disabled/unapproved project exports fail explicitly; quiet disabled exports succeed with no
+assignments. Generated direnv/mise scripts retain Bash output. The PowerShell
+wrapper automatically requests PowerShell output, applies only successful results
+and restores previous values on cleanup. An explicit different `--shell` dialect
+is returned as text. To intentionally obtain raw PowerShell code, bypass the function:
+
+```powershell
+& (Get-Command bwenv -CommandType Application | Select-Object -First 1).Source export --project . --shell powershell
+```
+
+This raw output contains secret values; do not include it in shared logs.
 
 ## Benchmark
 
@@ -88,10 +103,10 @@ These are primarily used by shell integrations. Prefer `login`, `allow` and
 
 | Command | Contract |
 | --- | --- |
-| `hook [bash\|zsh\|fish]` | Print native hook code; auto-detect shell if omitted |
-| `activate [--shell SHELL]` | Activate nearest enabled project; native emits assignments, other backends approve |
-| `deactivate [--shell SHELL]` | Restore native saved state when present; otherwise revoke/clear nearest project |
-| `root [--shell-only] [--fingerprint]` | Print nearest canonical root or an opaque configuration fingerprint |
+| `hook [bash\|zsh\|fish\|powershell]` | Print native hook code; `pwsh` aliases `powershell`; auto-detect shell if omitted |
+| `activate [--shell SHELL]` | Activate nearest approved project without granting approval; native emits assignments |
+| `deactivate [--shell SHELL] [--quiet]` | Restore/clear runtime variables without revoking project approval; hooks use `--quiet` to omit routine confirmation |
+| `root [--shell-only] [--fingerprint]` | Print nearest canonical root or configuration fingerprint; shell-only honors approval and shell locks |
 | `login-hint` | Print a concise instruction to log in; parent-shell integration uses it |
 
 ## Aliases
@@ -102,7 +117,6 @@ These are primarily used by shell integrations. Prefer `login`, `allow` and
 | `load` | `export` |
 | `clean` | `remove` |
 | `test` | `status` (not the Go test suite) |
-| `lock` | `logout` |
 | `deny` | `disallow` |
 | `settings` | `config` |
 
@@ -110,7 +124,10 @@ These are primarily used by shell integrations. Prefer `login`, `allow` and
 
 Shell-changing commands reserve raw stdout for valid assignments/unsets;
 human messages go to stderr. Help/version/status/benchmark have their own human
-formats and must not be evaluated as shell code.
+formats and must not be evaluated as shell code. `list` prints names only, one
+per line, suitable for inspection or piping. Themes and output detail do not alter
+shell assignments or list output. Errors and required next steps remain visible
+in quiet mode; normal automatic success stays silent.
 
 | Exit code | Meaning |
 | --- | --- |

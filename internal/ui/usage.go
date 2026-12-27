@@ -2,166 +2,152 @@ package ui
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/charmbracelet/lipgloss"
+	"github.com/s1ks1/bwenv/v3/internal/config"
 )
 
-func PrintVersion(version string) {
-	PrintBanner(version)
-
-	mutedStyle := lipgloss.NewStyle().Foreground(ColorMuted)
-	labelStyle := lipgloss.NewStyle().Bold(true).Foreground(ColorPrimary)
-	valueStyle := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#374151", Dark: "#D1D5DB"})
-
-	fmt.Printf("  %s  %s\n", labelStyle.Render("Version"), valueStyle.Render(version))
-	fmt.Printf("  %s  %s\n", labelStyle.Render("License"), valueStyle.Render("MIT"))
-	fmt.Printf("  %s   %s\n", labelStyle.Render("Author"), valueStyle.Render("s1ks1"))
-	fmt.Printf("  %s     %s\n", labelStyle.Render("Docs"), valueStyle.Render("https://github.com/s1ks1/bwenv"))
-	fmt.Println()
-	fmt.Printf("  %s\n\n", mutedStyle.Render("Run 'bwenv examples' for usage examples"))
-}
+func PrintVersion(version string) { fmt.Println("bwenv " + version) }
 
 func PrintExamples(version string) {
-	headerStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#374151", Dark: "#E5E7EB"})
-	exampleStyle := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#16A34A", Dark: "#4ADE80"})
-	mutedStyle := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#6B7280", Dark: "#9CA3AF"})
-	labelStyle := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#0066CC", Dark: "#58A6FF"}).Bold(true)
-	exampleColumn := lipgloss.NewStyle().
-		Foreground(lipgloss.AdaptiveColor{Light: "#16A34A", Dark: "#4ADE80"}).
-		Width(18)
-	printExample := func(command string, comment string) {
-		fmt.Printf("    %s %s\n", exampleColumn.Render(command), mutedStyle.Render("# "+comment))
+	quiet := config.Quiet()
+	if !quiet {
+		fmt.Println(Title.Render("bwenv · daily workflow"))
 	}
-
-	PrintBanner(version)
-	fmt.Println()
-
-	// ── Quick Start ────────────────────────────────────────
-	fmt.Printf("  %s\n\n", headerStyle.Render(E("🚀", ">>")+" Quick Start"))
-	printExample("bwenv init", "Interactive setup — choose provider and project")
-	printExample("bwenv doctor", "Check setup and diagnose common issues")
-	printExample("cd .", "Trigger the configured hook")
-	printExample("bwenv status", "Verify setup without showing values")
-	fmt.Println()
-
-	// ── Bitwarden Workflow ─────────────────────────────────
-	fmt.Printf("  %s\n\n", headerStyle.Render(E("🔑", ">>")+" Bitwarden Workflow"))
-	fmt.Printf("    %s\n", labelStyle.Render("Step 1: Create a folder in Bitwarden with custom fields"))
-	fmt.Printf("    %s\n", mutedStyle.Render("         Each custom field → env var (field name = var name)"))
-	fmt.Printf("    %s\n", labelStyle.Render("Step 2: Set up bwenv in your project"))
-	fmt.Printf("      %s\n", exampleStyle.Render("cd ~/your-project"))
-	fmt.Printf("      %s\n", exampleStyle.Render("bwenv init"))
-	fmt.Printf("    %s\n", labelStyle.Render("Step 3: Non-interactive export (CI/scripts)"))
-	fmt.Printf("      %s\n", exampleStyle.Render(`eval "$(bwenv export --provider bitwarden --folder "MySecrets")"`))
-	fmt.Println()
-
-	// ── 1Password Workflow ─────────────────────────────────
-	fmt.Printf("  %s\n\n", headerStyle.Render(E("🔐", ">>")+" 1Password Workflow"))
-	fmt.Printf("    %s\n", labelStyle.Render("Step 1: Create items in a 1Password vault"))
-	fmt.Printf("    %s\n", mutedStyle.Render("         Item fields (label + value) → env vars"))
-	fmt.Printf("    %s\n", labelStyle.Render("Step 2: Set up bwenv in your project"))
-	fmt.Printf("      %s\n", exampleStyle.Render("cd ~/your-project"))
-	fmt.Printf("      %s\n", exampleStyle.Render("bwenv init"))
-	fmt.Printf("    %s\n", labelStyle.Render("Step 3: Non-interactive export (CI/scripts)"))
-	fmt.Printf("      %s\n", exampleStyle.Render(`eval "$(bwenv export --provider 1password --folder "Production")"`))
-	fmt.Println()
-
-	// ── Direnv Control ─────────────────────────────────────
-	fmt.Printf("  %s\n\n", headerStyle.Render(E("⚡", ">>")+" Secret Management"))
-	printExample("bwenv allow", "Enable project + load secrets into shell")
-	printExample("bwenv disallow", "Disable project + restore shell variables")
-	printExample("bwenv remove", "Remove project config + restore variables")
-	fmt.Println()
-
-	// ── Day-to-Day ─────────────────────────────────────────
-	fmt.Printf("  %s\n\n", headerStyle.Render(E("📊", ">>")+" Day-to-Day"))
-	printExample("bwenv login", "Re-authenticate when session expires")
-	printExample("bwenv refresh", "Sync and reload project secrets")
-	printExample("bwenv doctor", "Safe preflight diagnostics")
-	printExample("bwenv status", "Full status + diagnostics")
-	printExample("bwenv config", "Toggle emoji, direnv output, etc.")
-	printExample("bwenv logout", "Lock vaults, end sessions")
-	fmt.Println()
-
-	// ── Advanced ───────────────────────────────────────────
-	fmt.Printf("  %s\n\n", headerStyle.Render(E("🔧", ">>")+" Advanced"))
-	fmt.Printf("    %s\n", labelStyle.Render("Multiple projects with different vaults:"))
-	fmt.Printf("      %s\n", exampleStyle.Render("cd ~/project-a && bwenv init   # Pick vault A"))
-	fmt.Printf("      %s\n", exampleStyle.Render("cd ~/project-b && bwenv init   # Pick vault B"))
-	fmt.Printf("    %s\n", mutedStyle.Render("    Secrets load automatically per directory!"))
-	fmt.Println()
-	fmt.Printf("    %s\n", labelStyle.Render("Use in shell scripts:"))
-	fmt.Printf("      %s\n", exampleStyle.Render(`eval "$(bwenv export --provider bitwarden --folder "Deploy")"`))
-	fmt.Printf("      %s\n", exampleStyle.Render("./deploy.sh   # $DB_URL, $API_KEY are now available"))
-	fmt.Println()
-	fmt.Printf("    %s\n", labelStyle.Render("CI/CD with 1Password service account:"))
-	fmt.Printf("      %s\n", exampleStyle.Render("export OP_SERVICE_ACCOUNT_TOKEN=\"...\""))
-	fmt.Printf("      %s\n", exampleStyle.Render(`eval "$(bwenv export --provider 1password --folder "CI")"`))
-	fmt.Println()
-
-	fmt.Printf("  %s\n\n", mutedStyle.Render("For installation instructions, see: INSTALL.md"))
+	for _, row := range [][2]string{
+		{"bwenv init", "Choose provider, folder and items once"},
+		{"bwenv login", "Authenticate and load the project"},
+		{"bwenv list", "See loaded names without values"},
+		{"bwenv refresh", "Sync and reload after vault changes"},
+		{"bwenv lock", "Clear this shell and pause automatic loading"},
+		{"bwenv allow", "Approve a new or changed project"},
+		{"bwenv status", "See state and the next action"},
+		{"bwenv doctor", "Diagnose an integration problem"},
+		{"bwenv config", "Choose theme and output detail"},
+	} {
+		fmt.Printf("  %-16s %s\n", row[0], row[1])
+	}
+	for _, hint := range []string{
+		"Native hooks load approved projects on directory changes. Run login after locking.",
+		"Automation and maintenance: bwenv help --all",
+	} {
+		if quiet {
+			fmt.Println(hint)
+		} else {
+			fmt.Println(Description.Render(hint))
+		}
+	}
 }
 
-func PrintUsage(version string) {
-	PrintBanner(version)
+// PrintUsage shows the everyday command surface.
+func PrintUsage(version string) { PrintHelp(version, "", false) }
 
-	// Styles for the help output.
-	cmdStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#0066CC", Dark: "#58A6FF"})
-	descStyle := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#6B7280", Dark: "#9CA3AF"})
-	flagStyle := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#6B21A8", Dark: "#C084FC"})
-	exampleStyle := lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#16A34A", Dark: "#4ADE80"})
-	headerStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#374151", Dark: "#E5E7EB"})
-
-	fmt.Printf("  %s\n\n", headerStyle.Render("Usage: bwenv <command> [options]"))
-
-	fmt.Printf("  %s\n\n", headerStyle.Render("Setup:"))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("init       "), descStyle.Render(E("🚀", "->")+` Interactive setup — pick provider, folder and hook`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("export     "), descStyle.Render(E("📤", "->")+` Output shell assignments (non-interactive)`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("activate   "), descStyle.Render(E("⚡", "->")+` Make the project's activation artifact ready`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("deactivate "), descStyle.Render(E("⛔", "->")+` Revoke activation and clear variables`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("hook       "), descStyle.Render(E("🪝", "->")+` Print a native shell hook (experimental; zsh, bash, fish)`))
-	fmt.Println()
-
-	fmt.Printf("  %s\n\n", headerStyle.Render("Secret Management:"))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("allow      "), descStyle.Render(E("✅", "->")+` Enable project and load secrets into shell`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("disallow   "), descStyle.Render(E("⛔\ufe0f", "->")+` Disable project and restore shell variables`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("remove     "), descStyle.Render(E("🗑️", "->")+` Remove project config and restore variables`))
-	fmt.Println()
-
-	fmt.Printf("  %s\n\n", headerStyle.Render("Diagnostics & Config:"))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("login      "), descStyle.Render(E("🔓", "->")+` Re-authenticate and reload secrets (session expired?)`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("refresh    "), descStyle.Render(E("🔄", "->")+` Refresh provider data and reload the environment`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("migrate    "), descStyle.Render(E("🔁", "->")+` Convert a legacy project (use --dry-run to preview)`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("status     "), descStyle.Render(E("📊", "->")+` Full status overview and diagnostics`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("doctor     "), descStyle.Render(E("🩺", "->")+` Run safe, shareable setup checks`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("benchmark  "), descStyle.Render(E("⏱️", "->")+` Measure provider calls for this project`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("config     "), descStyle.Render(E("⚙️ ", "->")+`  Configure preferences (emoji, direnv output, etc.)`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("logout     "), descStyle.Render(E("🔒", "->")+` Lock vaults and terminate active sessions`))
-	fmt.Println()
-
-	fmt.Printf("  %s\n\n", headerStyle.Render("Help:"))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("examples   "), descStyle.Render(E("📚", "->")+` Show detailed usage examples`))
-	fmt.Printf("    %s   %s\n", cmdStyle.Render("version    "), descStyle.Render(E("📋", "->")+` Show version`))
-	fmt.Println()
-
-	fmt.Printf("  %s\n\n", headerStyle.Render("Init flags:"))
-	fmt.Printf("    %s   %s\n", flagStyle.Render("--activation"), descStyle.Render("Backend override: shell (default, experimental), direnv, mise (experimental); set default in config"))
-	fmt.Println()
-
-	fmt.Printf("  %s\n\n", headerStyle.Render("Export flags:"))
-	fmt.Printf("    %s   %s\n", flagStyle.Render("--provider "), descStyle.Render("Secret provider: bitwarden, 1password"))
-	fmt.Printf("    %s   %s\n", flagStyle.Render("--folder   "), descStyle.Render("Folder or vault name to load secrets from"))
-	fmt.Printf("    %s   %s\n", flagStyle.Render("--folder-id"), descStyle.Render("Provider folder ID (optional — avoids folder lookup)"))
-	fmt.Printf("    %s   %s\n", flagStyle.Render("--items    "), descStyle.Render("Comma-separated item IDs (optional — load only specific items)"))
-	fmt.Printf("    %s   %s\n", flagStyle.Render("--quiet    "), descStyle.Render("Suppress export messages for automatic hooks"))
-	fmt.Println()
-
-	fmt.Printf("  %s\n\n", headerStyle.Render("Quick Start:"))
-	fmt.Printf("    %s\n", exampleStyle.Render("bwenv init            # Interactive setup"))
-	fmt.Printf("    %s\n", exampleStyle.Render("bwenv refresh         # Sync provider and reload secrets"))
-	fmt.Printf("    %s\n", exampleStyle.Render("bwenv doctor          # Diagnose setup issues"))
-	fmt.Printf("    %s\n", exampleStyle.Render("bwenv status          # Check everything is working"))
-	fmt.Printf("    %s\n", exampleStyle.Render("bwenv examples        # See all usage examples"))
-	fmt.Println()
-
-	fmt.Printf("  %s\n\n", descStyle.Render("Aliases: load → export, clean → remove, test → status, lock → logout, deny → disallow, settings → config, auth → login"))
+// PrintHelp keeps integration and maintenance commands out of the daily workflow.
+func PrintHelp(version, command string, all bool) {
+	commands := []struct{ name, usage, description string }{
+		{"init", "init [--activation shell|direnv|mise]", "Choose a provider, folder and items"},
+		{"login", "login", "Authenticate and load an approved project"},
+		{"list", "list", "List active variable names, never values"},
+		{"refresh", "refresh [--shell bash|zsh|fish|powershell]", "Refresh the active project"},
+		{"status", "status", "Show project state and the next action"},
+		{"lock", "lock [--shell bash|zsh|fish|powershell]", "Clear this shell's secrets and pause automatic loading"},
+		{"doctor", "doctor", "Diagnose integration and provider problems"},
+		{"allow", "allow", "Approve a project; use an existing session if available"},
+		{"disallow", "disallow", "Disable a project and clear its variables"},
+		{"remove", "remove", "Remove project configuration"},
+		{"config", "config", "Choose theme, output detail and preferences"},
+		{"export", "export --project PATH | --provider NAME --folder NAME [--folder-id ID] [--items IDS] [--quiet] [--shell SHELL]", "Emit shell code for automation"},
+		{"benchmark", "benchmark [--provider NAME --folder NAME --folder-id ID --items IDS]", "Measure provider operations"},
+		{"migrate", "migrate [--dry-run]", "Migrate legacy project configuration"},
+		{"activate", "activate [--shell bash|zsh|fish|powershell]", "Integration: emit activation code"},
+		{"deactivate", "deactivate [--shell bash|zsh|fish|powershell] [--quiet]", "Integration: restore environment without disabling"},
+		{"hook", "hook bash|zsh|fish|powershell", "Emit the native shell hook"},
+		{"root", "root [--shell-only] [--fingerprint]", "Integration: locate project"},
+		{"login-hint", "login-hint", "Integration: display authentication hint"},
+		{"logout", "logout [--shell bash|zsh|fish|powershell]", "Deprecated: lock provider sessions globally"},
+		{"examples", "examples", "Show usage examples"},
+		{"version", "version", "Show version"},
+		{"help", "help [--all]", "Show commands; COMMAND --help for details"},
+	}
+	cfg, _ := config.Load()
+	quiet := cfg.OutputDetail == "quiet"
+	detailed := cfg.OutputDetail == "detailed"
+	if command != "" && command != "help" {
+		for _, c := range commands {
+			if c.name == command {
+				// Keep Usage intact for shell wrappers, documentation and copied examples.
+				usage := "Usage: bwenv " + c.usage
+				if quiet {
+					fmt.Printf("%s\n\n%s\n", usage, c.description)
+				} else {
+					fmt.Println(Bold.Foreground(ColorPrimary).Render(usage))
+					fmt.Println(Description.Render(c.description))
+				}
+				return
+			}
+		}
+	}
+	if detailed {
+		PrintBanner(version)
+	} else if !quiet {
+		fmt.Println(Title.Render("bwenv " + version))
+	}
+	usage := "Usage: bwenv <command>"
+	if quiet {
+		fmt.Println(usage)
+	} else {
+		fmt.Println(Bold.Render(usage))
+	}
+	type helpGroup struct {
+		title      string
+		start, end int
+	}
+	groups := []helpGroup{{"Daily commands", 0, 7}}
+	if all {
+		groups = append(groups,
+			helpGroup{"Project & preferences", 7, 11},
+			helpGroup{"Automation & maintenance", 11, 14},
+			helpGroup{"Shell integration", 14, 20},
+			helpGroup{"Reference", 20, len(commands)})
+	}
+	for _, group := range groups {
+		fmt.Println()
+		if detailed {
+			fmt.Println("  " + Subtitle.Bold(true).Render(group.title))
+		}
+		for _, c := range commands[group.start:group.end] {
+			if quiet {
+				fmt.Printf("%-12s %s\n", c.name, c.description)
+				continue
+			}
+			slot := ""
+			if cfg.Icons() != "none" {
+				icon := cfg.Icon(c.name)
+				slot = lipgloss.NewStyle().Foreground(ColorSecondary).Render(icon+strings.Repeat(" ", max(0, 2-lipgloss.Width(icon)))) + " "
+			}
+			name := Bold.Foreground(ColorPrimary).Render(fmt.Sprintf("%-12s", c.name))
+			fmt.Println("  " + slot + name + " " + Description.Render(c.description))
+		}
+	}
+	if detailed {
+		fmt.Println("\n  " + Subtitle.Bold(true).Render("Daily workflow"))
+		steps := []string{"init", "login", "work", "list / refresh", "lock"}
+		for i, step := range steps {
+			steps[i] = Bold.Foreground(ColorPrimary).Render(step)
+		}
+		separator := " / "
+		if arrow := cfg.Icon("arrow"); arrow != "" {
+			separator = " " + arrow + " "
+		}
+		fmt.Println("  " + strings.Join(steps, Description.Render(separator)))
+	}
+	if quiet {
+		fmt.Println("\nbwenv config | bwenv help --all | bwenv COMMAND --help")
+		return
+	}
+	fmt.Println("\n  " + Description.Render("bwenv config · appearance & detail   |   bwenv COMMAND --help · command help"))
+	if !all {
+		fmt.Println("  " + Description.Render("bwenv help --all · all commands"))
+	}
 }

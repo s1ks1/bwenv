@@ -12,7 +12,7 @@
 #   -Version     Specific version to install (default: latest)
 #   -InstallDir  Installation directory (default: ~\.local\bin)
 #
-# Supports: Windows amd64 and arm64
+# Supports: Windows amd64 (the release does not include a native arm64 binary)
 # =============================================================================
 
 param(
@@ -123,6 +123,9 @@ function Install-Bwenv {
     Write-Host ""
 
     $arch = Get-Arch
+    if ($arch -ne "amd64") {
+        Write-Err "No native Windows $arch release is available. Use an amd64 environment or build from source."
+    }
     Write-Info "Detected architecture: windows/$arch"
 
     # Determine version.
@@ -141,8 +144,8 @@ function Install-Bwenv {
     $downloadUrl = "https://github.com/$GitHubRepo/releases/download/$Version/$archiveName"
 
     # Create temp directory.
-    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "bwenv-install-$(Get-Random)"
-    New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "bwenv-install-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $tmpDir | Out-Null
 
     try {
         # Download the archive.
@@ -167,9 +170,9 @@ function Install-Bwenv {
         Expand-Archive -Path $archivePath -DestinationPath $extractDir -Force
 
         # Find the binary.
-        $binary = Get-ChildItem -Path $extractDir -Recurse -Filter "bwenv.exe" | Select-Object -First 1
-        if (-not $binary) {
-            Write-Err "Could not find bwenv.exe in the archive"
+        $binary = Join-Path $extractDir "bwenv.exe"
+        if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
+            Write-Err "Could not find bwenv.exe at the root of the archive"
         }
 
         # Install to the target directory.
@@ -179,7 +182,7 @@ function Install-Bwenv {
         }
 
         $destPath = Join-Path $InstallDir "bwenv.exe"
-        Copy-Item -Path $binary.FullName -Destination $destPath -Force
+        Copy-Item -LiteralPath $binary -Destination $destPath -Force
 
         Write-OK "Installed bwenv $Version to $destPath"
 
@@ -201,10 +204,16 @@ function Install-Bwenv {
         Write-Host ""
         try {
             $null = & $destPath version 2>&1
-            Write-OK "bwenv is ready! Run 'bwenv status' to verify your setup."
+            if ($LASTEXITCODE -ne 0) { throw "bwenv version failed" }
+            Write-OK "bwenv is ready. In your project, set up PowerShell activation:"
+            Write-Host '  bwenv hook powershell | Out-String | Invoke-Expression'
+            Write-Host '  bwenv init --activation shell'
+            Write-Host '  . $PROFILE'
+            Write-Host '  bwenv login'
+            Write-Host '  bwenv list'
         }
         catch {
-            Write-Info "Installation complete. Open a new terminal and run: bwenv status"
+            Write-Err "Installed bwenv could not run. Check the architecture and operating-system security settings."
         }
     }
     finally {

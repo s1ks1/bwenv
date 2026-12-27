@@ -9,7 +9,7 @@ func Resolve(version string) string {
 	if version != "" {
 		return version
 	}
-	version = "v3.0.0-dev"
+	version = "v3.1.0-dev"
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		return version
@@ -28,7 +28,7 @@ func Resolve(version string) string {
 		}
 	}
 	if len(rev) >= 7 {
-		version = "v3.0.0-dev+" + rev[:7]
+		version += "+" + rev[:7]
 		if modified == "true" {
 			version += "-dirty"
 		}

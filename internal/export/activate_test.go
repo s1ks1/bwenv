@@ -53,8 +53,8 @@ func TestActivateFromNestedDirIsIdempotent(t *testing.T) {
 			t.Fatalf("Activate() backend = %q, want stub", name)
 		}
 	}
-	if backend.approves != 2 {
-		t.Fatalf("expected two idempotent approvals, got %d", backend.approves)
+	if backend.approves != 0 {
+		t.Fatalf("automatic activation must not approve projects, got %d approvals", backend.approves)
 	}
 }
 
@@ -82,8 +82,8 @@ func TestDeactivateClearsCachedVariables(t *testing.T) {
 	if len(names) != 2 { // API_KEY and DB_URL; sessions are shell runtime state
 		t.Fatalf("Deactivate() names = %v, want 2", names)
 	}
-	if backend.unapproves != 1 {
-		t.Fatalf("expected one unapproval, got %d", backend.unapproves)
+	if backend.unapproves != 0 {
+		t.Fatalf("expected no persistent unapproval, got %d", backend.unapproves)
 	}
 }
 

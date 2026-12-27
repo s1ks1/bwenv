@@ -5,34 +5,53 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 
 	"github.com/s1ks1/bwenv/v3/internal/activation"
+	"github.com/s1ks1/bwenv/v3/internal/config"
+	"github.com/s1ks1/bwenv/v3/internal/export"
+	"github.com/s1ks1/bwenv/v3/internal/project"
 	"github.com/s1ks1/bwenv/v3/internal/provider"
+	runshell "github.com/s1ks1/bwenv/v3/internal/shell"
 )
 
 // RunDoctorFlow prints diagnostics suitable for sharing in an issue report.
 func RunDoctorFlow(version string) error {
 	ctx := context.Background()
-	PrintBanner(version)
-	fmt.Println()
-	printStatusSection(E("🩺", "[!]") + " Diagnostics")
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	root, err := project.FindRoot(cwd)
+	if err != nil {
+		return err
+	}
+	if root != "" {
+		if err := os.Chdir(root); err != nil {
+			return err
+		}
+		defer os.Chdir(cwd)
+	}
+	if !config.Quiet() {
+		fmt.Println(Title.Render("bwenv " + version))
+	}
+	printStatusSection(Icon("doctor") + " Diagnostics")
 
 	failures := 0
 	check := func(ok bool, label, detail string) {
-		PrintStatusLine(ok, label, detail)
+		if !ok || !config.Quiet() {
+			PrintStatusLine(ok, label, detail)
+		}
 		if !ok {
 			failures++
 		}
 	}
 
-	PrintInfoLine("System", runtime.GOOS+"/"+runtime.GOARCH)
-	shell := filepath.Base(os.Getenv("SHELL"))
-	if (shell == "." || shell == "") && runtime.GOOS == "windows" && os.Getenv("PSModulePath") != "" {
-		shell = "PowerShell"
+	if !config.Quiet() {
+		PrintInfoLine("System", runtime.GOOS+"/"+runtime.GOARCH)
 	}
-	if shell != "." && shell != "" {
+	shell := runshell.CurrentName()
+	if !config.Quiet() && shell != "." && shell != "" {
 		PrintInfoLine("Shell", shell)
 	}
 
@@ -43,7 +62,7 @@ func RunDoctorFlow(version string) error {
 		_, direnvErr := exec.LookPath("direnv")
 		check(direnvErr == nil, "direnv", statusDetail(direnvErr != nil, "installed", "install from https://direnv.net/"))
 		_, hookFound := findDirenvHook()
-		check(hookFound, "direnv hook", statusDetail(!hookFound, "configured", "add the hook to your shell RC file"))
+		check(hookFound, "direnv hook", statusDetail(!hookFound, "configured in an RC file", "add the hook to your shell RC file"))
 	} else {
 		status := activator.Detect()
 		check(status.Installed && status.Configured, activator.Name(), status.Detail)
@@ -55,10 +74,23 @@ func RunDoctorFlow(version string) error {
 	check(info.state == envrcBwenv, projectFile, envrcDoctorDetail(info.state))
 
 	if info.state == envrcBwenv {
+		if names, err := export.ActiveNames(); err == nil {
+			PrintInfoLine("Current shell", fmt.Sprintf("%d variables loaded", len(names)))
+		} else {
+			hint := "variables not loaded; source your RC file, then run bwenv login"
+			if shell == "powershell" {
+				hint = "variables not loaded; run . $PROFILE, then bwenv login"
+			}
+			PrintInfoLine("Current shell", hint)
+		}
+		if info.canonical {
+			approvalErr := project.CheckEnabled(".")
+			check(approvalErr == nil, "Local approval", statusDetail(approvalErr != nil, "approved", "run bwenv allow"))
+		}
 		if info.folderID == "" {
 			PrintWarningLine("Folder lookup", "FolderID is missing; run 'bwenv init' to regenerate the fast-path configuration")
 		} else {
-			PrintStatusLine(true, "Folder lookup", "FolderID fast path configured")
+			check(true, "Folder lookup", "FolderID fast path configured")
 		}
 
 		p, err := provider.Get(info.provider)
@@ -89,7 +121,11 @@ func RunDoctorFlow(version string) error {
 		PrintStatusLine(false, "Result", fmt.Sprintf("%d check(s) need attention", failures))
 		return fmt.Errorf("%d diagnostic check(s) failed", failures)
 	}
-	PrintSuccess("Required checks passed")
+	if config.Quiet() {
+		fmt.Println("Required checks passed")
+	} else {
+		PrintSuccess("Required checks passed")
+	}
 	return nil
 }
 

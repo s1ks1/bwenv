@@ -30,7 +30,7 @@ def render():
         project = directory / 'project'
         project.mkdir()
         (project / '.bwenv.toml').write_text('version = 1\nprovider = "bitwarden"\n[project]\nfolder_id = "folder-1"\nfolder_name = "Fixture"\nitems = ["item-1"]\n[activation]\nmode = "shell"\n')
-        # Use the project's actual wrapper, including its provider-lock handling.
+        # Use the project's actual wrapper, including shell cleanup handling.
         source = (ROOT / 'internal/shell/wrapper.go').read_text()
         lock = re.search(r'const lockWrapperPOSIX = `(.+?)`', source, re.S)
         wrapper = re.search(r'const wrapperBashZsh = `(.+?)` \+ lockWrapperPOSIX \+ `(.+?)`', source, re.S)
@@ -41,6 +41,7 @@ def render():
         script = '''set -e
 source "$DEMO_WRAPPER"
 eval "$(command bwenv hook bash)"
+(cd "$DEMO_PROJECT" && command bwenv allow >/dev/null 2>&1)
 printf '__BWENV_DEMO_FRAME__\\n$ cd project\\n'
 cd "$DEMO_PROJECT"
 _bwenv_prompt_hook || true
@@ -62,6 +63,7 @@ echo 'API_KEY is cleared'
         environment = {
             'PATH': str(binaries) + ':/usr/bin:/bin',
             'HOME': str(home), 'XDG_CONFIG_HOME': str(home / '.config'),
+            'XDG_STATE_HOME': str(home / '.local/state'),
             'SHELL': '/bin/bash', 'TERM': 'dumb', 'NO_COLOR': '1',
             'DEMO_WRAPPER': str(wrapper_file), 'DEMO_PROJECT': str(project),
         }

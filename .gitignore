@@ -5,6 +5,9 @@
 # -- Build artifacts --
 dist/
 releases/
+/bwenv
+__pycache__/
+*.py[cod]
 *.exe
 *.exe~
 *.dll
@@ -33,6 +36,9 @@ go.work.sum
 .bwenv.toml-tmp-*
 .env.local
 .env.*.local
+.env.*
+!.env.example
+!.env.sample
 
 # -- OS generated files --
 
@@ -72,6 +78,8 @@ $RECYCLE.BIN/
 # -- Archives (don't commit release artifacts) --
 *.tar.gz
 *.zip
+*.deb
+*.rpm
 
 # -- Local-only documentation --
 # Internal notes and procedures stay in this directory and are never committed.

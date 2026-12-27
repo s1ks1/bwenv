@@ -14,18 +14,21 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/s1ks1/bwenv/v3/internal/appearance"
 	"github.com/s1ks1/bwenv/v3/internal/config"
 	"github.com/s1ks1/bwenv/v3/internal/output"
 	"github.com/s1ks1/bwenv/v3/internal/shell"
 )
 
-// E returns the emoji string if ShowEmoji is enabled in the user config,
-// otherwise returns the plain-text fallback. This is the single point of
-// control for all emoji display throughout the application.
-//
-// Usage: E("🔐", "[lock]") -> "🔐" or "[lock]" depending on config.
-func E(emoji string, fallback string) string {
-	return config.Emoji(emoji, fallback)
+// Icon uses the configured family, or no decoration in quiet mode.
+func Icon(name string) string { return config.Icon(name) }
+
+// iconPrefix avoids an empty icon leaving unwanted spacing.
+func iconPrefix(name string) string {
+	if icon := Icon(name); icon != "" {
+		return icon + " "
+	}
+	return ""
 }
 
 // ── Banner ─────────────────────────────────────────────────────────────────
@@ -33,11 +36,14 @@ func E(emoji string, fallback string) string {
 // PrintBanner displays the application header with version info.
 // This is shown at the top of the help output and during init/test flows.
 func PrintBanner(version string) {
+	if config.Quiet() {
+		return
+	}
 	// Build the banner text with the lock icon and app name.
 	title := lipgloss.NewStyle().
 		Bold(true).
 		Foreground(ColorPrimary).
-		Render(E("🔐", "[*]") + " bwenv")
+		Render(iconPrefix("lock") + "bwenv")
 
 	// Strip any existing "v" prefix to avoid "vv2.0.0" when version is already "v2.0.0".
 	cleanVersion := strings.TrimPrefix(version, "v")
@@ -86,7 +92,7 @@ func PrintInfo(message string) {
 // ── Step progress ──────────────────────────────────────────────────────────
 
 // PrintStep prints a numbered step in a multi-step process.
-// Example output: "  [2/6] 🔓 Authenticating with Bitwarden..."
+// Example output: "  [2/6] Authenticating with Bitwarden..."
 func PrintStep(step int, total int, message string) {
 	num := lipgloss.NewStyle().
 		Foreground(ColorPrimary).
@@ -102,6 +108,10 @@ func PrintStep(step int, total int, message string) {
 // The label is rendered in the primary color and padded to a fixed width
 // so that multiple key-value lines align nicely.
 func PrintKeyValue(label string, value string) {
+	if config.Quiet() {
+		fmt.Printf("%s: %s\n", label, value)
+		return
+	}
 	styledLabel := lipgloss.NewStyle().
 		Foreground(ColorPrimary).
 		Bold(true).
@@ -114,6 +124,11 @@ func PrintKeyValue(label string, value string) {
 // PrintStatusLine prints a single diagnostic status line with a checkmark or cross.
 // This is used in the "bwenv test" output for pass/fail checks.
 func PrintStatusLine(ok bool, label string, detail string) {
+	label, detail = appearance.SafeText(label), appearance.SafeText(detail)
+	if config.Quiet() {
+		PrintKeyValue(label, detail)
+		return
+	}
 	var mark string
 	if ok {
 		mark = CheckMark
@@ -121,7 +136,7 @@ func PrintStatusLine(ok bool, label string, detail string) {
 		mark = CrossMark
 	}
 
-	line := fmt.Sprintf("  %s %s", mark, label)
+	line := "  " + strings.TrimSpace(mark+" "+label)
 	if detail != "" {
 		line += lipgloss.NewStyle().Foreground(ColorMuted).Render("  " + detail)
 	}
@@ -131,7 +146,12 @@ func PrintStatusLine(ok bool, label string, detail string) {
 // PrintWarningLine prints a diagnostic line with a warning (amber) indicator.
 // Used in "bwenv test" when something is not critical but noteworthy.
 func PrintWarningLine(label string, detail string) {
-	line := fmt.Sprintf("  %s %s", WarningMark, WarningText.Render(label))
+	label, detail = appearance.SafeText(label), appearance.SafeText(detail)
+	if config.Quiet() {
+		PrintKeyValue(label, detail)
+		return
+	}
+	line := "  " + strings.TrimSpace(WarningMark+" "+WarningText.Render(label))
 	if detail != "" {
 		line += lipgloss.NewStyle().Foreground(ColorMuted).Render("  " + detail)
 	}
@@ -141,7 +161,12 @@ func PrintWarningLine(label string, detail string) {
 // PrintInfoLine prints a diagnostic line with a blue info indicator.
 // Used in "bwenv test" for neutral or optional information.
 func PrintInfoLine(label string, detail string) {
-	line := fmt.Sprintf("  %s %s", InfoMark, label)
+	label, detail = appearance.SafeText(label), appearance.SafeText(detail)
+	if config.Quiet() {
+		PrintKeyValue(label, detail)
+		return
+	}
+	line := "  " + strings.TrimSpace(InfoMark+" "+label)
 	if detail != "" {
 		line += lipgloss.NewStyle().Foreground(ColorMuted).Render("  " + detail)
 	}
@@ -150,9 +175,12 @@ func PrintInfoLine(label string, detail string) {
 
 // ── Section headers ────────────────────────────────────────────────────────
 
-// PrintSection prints a section header with an emoji, bold label, and divider.
+// PrintSection prints a section header with a bold label and divider.
 // Use this to visually separate groups of output lines in diagnostic reports.
 func PrintSection(title string) {
+	if config.Quiet() {
+		return
+	}
 	fmt.Println()
 	styled := lipgloss.NewStyle().
 		Bold(true).
@@ -167,6 +195,12 @@ func PrintSection(title string) {
 // PrintBoxSuccess prints a success message inside a green bordered box.
 // Use this for major milestones like completing the init flow.
 func PrintBoxSuccess(lines ...string) {
+	for i, line := range lines {
+		lines[i] = appearance.SafeText(line)
+	}
+	if config.Quiet() {
+		return
+	}
 	content := strings.Join(lines, "\n")
 	fmt.Println(SuccessBox.Render(content))
 }
@@ -174,6 +208,13 @@ func PrintBoxSuccess(lines ...string) {
 // PrintBoxError prints an error message inside a red bordered box.
 // Use this for critical failures that need user attention.
 func PrintBoxError(lines ...string) {
+	for i, line := range lines {
+		lines[i] = appearance.SafeText(line)
+	}
+	if config.Quiet() {
+		fmt.Fprintln(os.Stderr, strings.Join(lines, "\n"))
+		return
+	}
 	content := strings.Join(lines, "\n")
 	fmt.Fprintln(os.Stderr, ErrorBox.Render(content))
 }
@@ -181,6 +222,13 @@ func PrintBoxError(lines ...string) {
 // PrintBoxWarning prints a warning message inside an amber bordered box.
 // Use this for important non-fatal issues.
 func PrintBoxWarning(lines ...string) {
+	for i, line := range lines {
+		lines[i] = appearance.SafeText(line)
+	}
+	if config.Quiet() {
+		fmt.Println(strings.Join(lines, "\n"))
+		return
+	}
 	content := strings.Join(lines, "\n")
 	fmt.Println(WarningBox.Render(content))
 }

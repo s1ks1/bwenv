@@ -40,7 +40,7 @@ func (o *OnePassword) warnf(format string, args ...any) {
 	fmt.Fprintf(w, "warning: "+format+"\n", args...)
 }
 
-// reportProblems surfaces per-item failures without failing a whole fetch.
+// reportProblems surfaces individual failures alongside the fetch error.
 func (o *OnePassword) reportProblems(problems []string) {
 	for _, problem := range problems {
 		o.warnf("%s", problem)
@@ -215,6 +215,9 @@ func (o *OnePassword) GetSecrets(ctx context.Context, session string, folder pro
 	}
 	secrets, problems := o.fetchItemsSecrets(ctx, itemIDs, folder.ID)
 	o.reportProblems(problems)
+	if len(problems) > 0 {
+		return nil, fmt.Errorf("%d of %d vault item(s) could not be fetched; no secrets loaded", len(problems), len(itemIDs))
+	}
 	return secrets, nil
 }
 
@@ -238,8 +241,8 @@ func (o *OnePassword) ListItems(ctx context.Context, session string, folder prov
 
 // GetSecretsByItemIDs retrieves fields only from the specified items.
 // Service accounts with multiple vaults require an explicit vault even for
-// globally unique item IDs. Unlike the best-effort folder fetch, an item that cannot be
-// read is reported as an error so the caller never silently loads fewer secrets.
+// globally unique item IDs. An item that cannot be read is reported as an error
+// so the caller never silently loads fewer secrets.
 func (o *OnePassword) GetSecretsByItemIDs(ctx context.Context, session string, folder provider.Folder, itemIDs []string) ([]provider.Secret, error) {
 	secrets, problems := o.fetchItemsSecrets(ctx, itemIDs, folder.ID)
 	o.reportProblems(problems)

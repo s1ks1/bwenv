@@ -1,5 +1,51 @@
 # Changelog
 
+## v3.1.0
+
+- Prepare Go module installation and automate Homebrew/Scoop updates after public
+  release verification, with scoped credentials, provenance checks and safe retries.
+
+- Add native Windows PowerShell 5.1 / PowerShell 7 activation and a current-shell
+  command wrapper, preserving custom prompts and profile encoding/line endings.
+  Restore original variables when switching/leaving projects; handle Unicode,
+  multiline values and failure cleanup. Reject empty values on PowerShell <7.5.
+  Exercise both Windows editions with Bitwarden/1Password lifecycle tests in CI,
+  and include PowerShell setup in installation and command documentation.
+
+- Simplify primary help to seven everyday commands, with contextual help and
+  `help --all` for project management, automation and integration commands.
+- Add `list` for sorted active variable names without values or provider calls.
+- Make `lock` shell-local; retain provider-wide `logout` as a deprecated command.
+  Keep project approval, login and runtime deactivation separate.
+- Store native/mise approval outside the repository, bound to the checkout and
+  selected source. Changed selections and new checkouts require explicit approval.
+- Require explicit item selection in init, including a distinct whole-folder
+  choice that covers future items. Preserve existing selections when repeating init.
+- Add six themes (nordic, hacker, bauhaus, simple, swiss, dracula), independent
+  quiet/normal/detailed output, and live settings previews. Default to detailed
+  with colored help, aligned icons and a workflow; keep quiet reports plain.
+  Add unicode/emoji/nerd (Codicons)/none icon styles, preserving saved preferences.
+  Mark theme and icon controls inactive in quiet mode; restore saved choices
+  when returning to normal or detailed output.
+  Keep settings aligned across icon styles, with the focus marker after the label.
+  Remove repeated summaries and focus status/doctor on useful next steps.
+- Preserve shell help passthrough, environment restoration, legacy preferences
+  and aliases, with Bash/Zsh/Fish integration coverage and updated workflow docs.
+- Fail whole-vault 1Password loading if any item cannot be fetched or decoded,
+  preventing a successful activation with an incomplete set of variables.
+- Strip terminal commands and bidirectional overrides from untrusted display
+  text while preserving themes, icons and the original provider identifiers.
+- Use one release packaging path with an exact archive allowlist and strict
+  checksum/SBOM verification. Remove obsolete Homebrew/Scoop placeholder files,
+  ignore local build/secret artifacts, and retain macOS quarantine protections.
+  Include dependency notices for every supported platform in archives and Linux
+  packages; reject stale notices before packaging.
+- Update pinned release tools, make Go module dependencies consistent, and
+  report unsupported native Windows arm64 installations clearly. Verify the
+  newly installed binary and fail installation if it cannot run.
+- Test verified release archives on Windows, Linux and macOS in CI, including
+  the installed Ubuntu DEB, safe command behavior and all 72 appearance combinations.
+
 ## v3.0.2 - 2026-10-09
 
 - Clear 1Password service-account credentials on logout without attempting `op signout`, which requires a user session.

@@ -20,7 +20,7 @@ backend for each existing project.
 | --- | --- | --- | --- |
 | `shell` (experimental) | None | bwenv native hook + wrapper | `bwenv allow` / `bwenv disallow` |
 | `direnv` | `direnv` | direnv hook + bwenv wrapper | direnv's local allow/deny |
-| `mise` (experimental) | `mise` | mise activation + bwenv wrapper | `mise trust`, plus bwenv enable/disable |
+| `mise` (experimental) | `mise` | mise activation + bwenv wrapper | `mise trust`, plus local `bwenv allow` / `disallow` |
 
 To override one project, run `bwenv init --activation shell`, `direnv`, or `mise`.
 Setup reports missing backend dependencies and prints the next steps.
@@ -37,19 +37,31 @@ For manual **native hook** setup, use the matching command once in your RC file:
 | Zsh | `eval "$(bwenv hook zsh)"` |
 | Bash | `eval "$(bwenv hook bash)"` |
 | Fish | `bwenv hook fish \| source` |
+| PowerShell | `bwenv hook powershell \| Out-String \| Invoke-Expression` |
 
 The `hook` command prints executable shell integration only, so its output can
 be evaluated. Do not evaluate `help`, `version`, `status` or `doctor` output.
-The hook command alone is not a substitute for init's command wrapper; init
-installs the wrapper that makes plain `bwenv login` update the current shell.
+For Bash/Zsh/Fish, init also installs the command wrapper that makes plain
+`bwenv login` update the current shell. The PowerShell hook includes this wrapper.
+
+For PowerShell, first load the hook in your current terminal, then run
+`bwenv init --activation shell` and `. $PROFILE`. This ensures setup writes to
+the current host's profile. Windows PowerShell 5.1 and PowerShell 7 are supported;
+empty values require 7.5+. Existing prompt themes and profile content are preserved.
+See the [Windows walkthrough](../INSTALL.md#windows--powershell-setup).
 
 Native activation discovers the nearest `.bwenv.toml` from the current directory
 or its parents. It restores the previous project's values before switching.
 Subdirectories and repeated prompt hooks do not refetch unchanged selections.
-A project configuration change can trigger reactivation without leaving the directory.
+A source/selection change requires new local approval with `bwenv allow` before
+reactivation. New checkouts and previously configured native/mise projects without
+an approval record also need that step; login never grants approval implicitly.
 Use `bwenv refresh` to fetch changed provider values explicitly.
 
 ## Direnv
+
+These bwenv backend scripts support Bash, Zsh and Fish. In PowerShell, use the
+native backend.
 
 Install direnv, then add its hook to your RC file **once**:
 
@@ -66,13 +78,17 @@ bwenv init --activation direnv
 Source the RC file printed by init or open a new terminal. The project receives
 `.bwenv.toml` and a generated `.envrc` delegating retrieval to bwenv.
 Init approves its generated file; review subsequent changes and run `direnv allow`
-when direnv asks for approval. `bwenv login` also approves and loads the project.
+when direnv asks for approval. Use `bwenv allow` for bwenv's local approval and
+direnv approval after changing the canonical source; then log in if requested.
 
 Trust is local to direnv. Keep unrelated `.envrc` commands under review; approving
 an `.envrc` authorizes all its shell code. bwenv hides direnv's routine messages by
 default; turn on **Show Direnv Output** in `bwenv config` for diagnosis.
 
 ## Mise
+
+These bwenv backend scripts support Bash, Zsh and Fish. In PowerShell, use the
+native backend.
 
 Install mise and enable activation **once** in your RC file:
 
@@ -136,9 +152,11 @@ Avoid having two backends load the same project accidentally.
 - 1Password desktop integration or an existing valid session/service-account token
   can provide authentication; its provider decides when another prompt is needed.
 - `bwenv lock` clears provider credentials and managed variables in the invoking
-  shell and blocks automatic loads there until successful login/allow.
-- `bwenv disallow` persists `activation.disabled = true` for native/mise projects.
-  This travels with `.bwenv.toml`; direnv keeps its own local trust mechanism.
+  shell and blocks automatic loads there until successful `bwenv login`. It makes
+  no provider calls and does not sign out other terminals.
+- `bwenv disallow` revokes local approval outside the repository. It does not
+  change tracked `.bwenv.toml`; direnv also keeps its own local trust mechanism.
+- Deprecated `bwenv logout` retains provider-wide locking/signout for compatibility.
 - Leaving a project unloads its variables without disabling it or logging out.
 
 See [troubleshooting](troubleshooting.md) for startup errors, repeated messages,

@@ -13,6 +13,8 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/s1ks1/bwenv/v3/internal/appearance"
+	"github.com/s1ks1/bwenv/v3/internal/config"
 	"github.com/s1ks1/bwenv/v3/internal/provider"
 )
 
@@ -62,7 +64,7 @@ func NewFolderPicker(folders []provider.Folder, providerName string) FolderPicke
 	// Set up the search text input with a styled prompt.
 	ti := textinput.New()
 	ti.Placeholder = "Type to filter..."
-	ti.Prompt = "  🔍 "
+	ti.Prompt = searchPrompt()
 	ti.CharLimit = 100
 	ti.Width = 40
 
@@ -257,12 +259,13 @@ func (m *FolderPickerModel) adjustScroll() {
 // View renders the folder picker UI with the list, search bar, and help hints.
 func (m FolderPickerModel) View() string {
 	var b strings.Builder
+	cfg, _ := config.Load()
 
 	// Title with provider context.
 	title := lipgloss.NewStyle().
 		Bold(true).
 		Foreground(ColorPrimary).
-		Render(fmt.Sprintf("Select a folder from %s", m.providerName))
+		Render(fmt.Sprintf("Select a folder from %s", appearance.SafeText(m.providerName)))
 
 	b.WriteString(title)
 	b.WriteString("\n")
@@ -303,7 +306,7 @@ func (m FolderPickerModel) View() string {
 			scrollUp := lipgloss.NewStyle().
 				Foreground(ColorMuted).
 				PaddingLeft(4).
-				Render(fmt.Sprintf("↑ %d more above", m.offset))
+				Render(fmt.Sprintf("%d more above", m.offset))
 			b.WriteString(scrollUp)
 			b.WriteString("\n")
 		}
@@ -324,14 +327,14 @@ func (m FolderPickerModel) View() string {
 				name := lipgloss.NewStyle().
 					Bold(true).
 					Foreground(ColorPrimary).
-					Render(folder.Name)
-				b.WriteString(fmt.Sprintf("  %s %s", Arrow, name))
+					Render(appearance.SafeText(folder.Name))
+				b.WriteString(selectionPrefix(cfg, true) + name)
 			} else {
 				// Non-selected folder: dimmer styling with padding to align with the arrow.
 				name := lipgloss.NewStyle().
 					Foreground(lipgloss.AdaptiveColor{Light: "#374151", Dark: "#D1D5DB"}).
-					Render(folder.Name)
-				b.WriteString(fmt.Sprintf("    %s", name))
+					Render(appearance.SafeText(folder.Name))
+				b.WriteString(selectionPrefix(cfg, false) + name)
 			}
 
 			b.WriteString("\n")
@@ -343,7 +346,7 @@ func (m FolderPickerModel) View() string {
 			scrollDown := lipgloss.NewStyle().
 				Foreground(ColorMuted).
 				PaddingLeft(4).
-				Render(fmt.Sprintf("↓ %d more below", remaining))
+				Render(fmt.Sprintf("%d more below", remaining))
 			b.WriteString(scrollDown)
 			b.WriteString("\n")
 		}
@@ -352,9 +355,9 @@ func (m FolderPickerModel) View() string {
 	// Help bar at the bottom with contextual key hints.
 	b.WriteString("\n")
 	if m.searching {
-		b.WriteString(helpBar("↑/↓", "navigate", "enter", "select", "esc", "stop search"))
+		b.WriteString(helpBar("up/down", "navigate", "enter", "select", "esc", "stop search"))
 	} else {
-		b.WriteString(helpBar("↑/↓", "navigate", "/", "search", "enter", "select", "esc", "cancel"))
+		b.WriteString(helpBar("up/down", "navigate", "/", "search", "enter", "select", "esc", "cancel"))
 	}
 
 	return b.String()

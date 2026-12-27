@@ -1,5 +1,8 @@
 # v3 workflow review — 2026-10-03
 
+Historical review. See the [simplification plan](simplification-plan.md) and
+[command reference](commands.md) for the current workflow and approval behavior.
+
 Reviewed the `v3` branch against the Personal/bwenv Linear project. This is a
 local implementation review, not a release approval or a real-vault audit.
 

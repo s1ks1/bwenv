@@ -40,7 +40,7 @@ available for download; possible v2 patches use the `v2` maintenance branch.
 
 ## Quick start
 
-You need `bwenv`, one password manager CLI (`bw` or `op`), and Bash, Zsh or Fish.
+You need `bwenv`, one password manager CLI (`bw` or `op`), and Bash, Zsh, Fish or PowerShell.
 For Bitwarden, first run `bw login`. For 1Password, configure the CLI's desktop
 integration or an existing valid CLI session. Create a test folder/vault with an
 item field named `BWENV_DEMO` and the non-sensitive value `hello-bwenv`.
@@ -74,6 +74,19 @@ bwenv restores variables to their previous values. A new shell or an expired
 Bitwarden session needs login again. See the [complete walkthrough](docs/getting-started.md)
 for Fish, provider setup, picker controls and verification.
 
+On Windows, run this inside your project before using the everyday commands:
+
+```powershell
+bwenv hook powershell | Out-String | Invoke-Expression
+bwenv init --activation shell
+. $PROFILE
+bwenv login
+bwenv list
+```
+
+See [Windows / PowerShell setup](INSTALL.md#windows--powershell-setup) for profiles
+and supported versions.
+
 ### See the workflow
 
 ![Native shell demo: entering a project, logging in, checking a variable and leaving](assets/workflow.gif)
@@ -89,9 +102,9 @@ through options, then **S** to save. Existing projects keep their own mode.
 
 | Hook | Best fit | Additional dependency | Project artifact |
 | --- | --- | --- | --- |
-| `shell` (default, experimental) | Bash/Zsh/Fish users wanting minimal setup | None | `.bwenv.toml` |
-| `direnv` | Users already relying on direnv's directory trust | `direnv` | `.bwenv.toml` + `.envrc` |
-| `mise` (experimental) | Users already managing tools with mise | `mise` | `.bwenv.toml` + `.bwenv.mise.sh` + a block in `mise.toml` |
+| `shell` (default, experimental) | Bash/Zsh/Fish/PowerShell users wanting minimal setup | None | `.bwenv.toml` |
+| `direnv` | POSIX shell users already relying on direnv's directory trust | `direnv` | `.bwenv.toml` + `.envrc` |
+| `mise` (experimental) | POSIX shell users already managing tools with mise | `mise` | `.bwenv.toml` + `.bwenv.mise.sh` + a block in `mise.toml` |
 
 Override the default for one project with `bwenv init --activation direnv` or
 `bwenv init --activation mise`. [One-time hook setup](docs/activation.md) includes
@@ -102,17 +115,30 @@ all shell commands and the trust steps.
 | Action | Command |
 | --- | --- |
 | Authenticate and load this project's variables | `bwenv login` |
+| List loaded variable names without values | `bwenv list` |
 | Explicitly sync provider data and reload | `bwenv refresh` |
 | Diagnose setup without showing secret values | `bwenv doctor` |
-| Inspect project, provider and preferences | `bwenv status` |
+| Inspect local project state and the next action | `bwenv status` |
 | Disable automatic loading for this project | `bwenv disallow` |
-| Re-enable and load the project | `bwenv allow` |
-| Lock/sign out providers and clear this shell | `bwenv lock` |
+| Approve a new or changed project locally | `bwenv allow` |
+| Clear this shell and pause automatic loading | `bwenv lock` |
 | Remove bwenv project configuration | `bwenv remove` |
 
 Automatic activation never asks for a password. If authentication is required,
 the hook gives a short login hint. Mise's automatic loads are silent; they do not
 print an export summary after every unrelated command.
+
+The daily flow is **init → login → work → list / refresh → lock**. Setup grants
+local approval; a new checkout or changed source needs `bwenv allow` before login.
+Approval and disablement stay outside the repository. `login` resumes a locked
+shell and never silently approves a project. The deprecated `logout` retains
+provider-wide signout for compatibility; use `lock` for everyday work.
+
+Run `bwenv config` to choose output detail (`quiet`, `normal`, `detailed`) and a
+theme (`hacker`, `bauhaus`, `simple`, `swiss`, `nordic`, `dracula`). The default is
+Nordic with detailed output and consistent Unicode icons. Choose `emoji`, `nerd` (with a Nerd Font), or `none` in settings. `quiet` removes decorative output and
+routine messages; themes and detail remain independent. `bwenv help --all` shows maintenance
+and automation commands; `bwenv COMMAND --help` explains one command.
 
 ## How it works
 
@@ -151,5 +177,6 @@ Source builds require Go 1.25 or newer. See [CONTRIBUTING.md](CONTRIBUTING.md),
 and [performance](docs/performance.md). The optional agent and shared memory
 cache are future work; they are not required or included in this workflow.
 
-Licensed under [MIT](LICENSE). Report bugs through [GitHub issues](https://github.com/s1ks1/bwenv/issues);
+Licensed under [MIT](LICENSE); dependency licenses are collected in
+[third-party notices](THIRD_PARTY_NOTICES.txt). Report bugs through [GitHub issues](https://github.com/s1ks1/bwenv/issues);
 report vulnerabilities through [SECURITY.md](SECURITY.md).

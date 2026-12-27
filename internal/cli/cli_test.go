@@ -16,7 +16,11 @@ func TestParse(t *testing.T) {
 		{[]string{"--version"}, "version", "", false},
 		{[]string{"-v"}, "version", "", false},
 		{[]string{"auth"}, "login", "", false},
-		{[]string{"lock", "--shell=fish"}, "logout", "fish", false},
+		{[]string{"list"}, "list", "", false},
+		{[]string{"list", "--values"}, "", "", true},
+		{[]string{"list", "extra"}, "", "", true},
+		{[]string{"logout"}, "logout", "", false},
+		{[]string{"lock", "--shell=fish"}, "lock", "fish", false},
 		{[]string{"hook", "zsh"}, "hook", "zsh", false},
 		{[]string{"init", "--help"}, "help", "", false},
 		{[]string{"export", "--provider"}, "", "", true},
@@ -38,5 +42,16 @@ func TestParse(t *testing.T) {
 	request, err := Parse([]string{"load", "--provider=bitwarden", "--folder", "Folder with spaces", "--folder-id=id", "--items", "one, two,,", "--quiet"})
 	if err != nil || request.Command != "export" || request.Folder != "Folder with spaces" || !request.Quiet || !reflect.DeepEqual(request.Items, []string{"one", "two"}) {
 		t.Fatalf("export request: %+v, %v", request, err)
+	}
+}
+
+func TestContextualAndAdvancedHelp(t *testing.T) {
+	request, err := Parse([]string{"export", "--help"})
+	if err != nil || request.Command != "help" || request.HelpCommand != "export" {
+		t.Fatalf("contextual help: %+v, %v", request, err)
+	}
+	request, err = Parse([]string{"help", "--all"})
+	if err != nil || request.Command != "help" || !request.All {
+		t.Fatalf("advanced help: %+v, %v", request, err)
 	}
 }

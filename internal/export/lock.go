@@ -9,12 +9,12 @@ import (
 
 	"github.com/s1ks1/bwenv/v3/internal/activation"
 	"github.com/s1ks1/bwenv/v3/internal/session"
+	"github.com/s1ks1/bwenv/v3/internal/shell"
 )
 
-// LockAndUnset always emits validated local cleanup, even when a provider
-// fails to lock. The lock/logout wrapper applies this output on failure too,
-// then preserves the command's failing exit status.
-func LockAndUnset(ctx context.Context, shellName string) ([]string, error) {
+// LockAndUnset pauses this shell and restores its environment without calling
+// a provider. Logout also applies this cleanup if provider-wide locking fails.
+func LockAndUnset(_ context.Context, shellName string) ([]string, error) {
 	if err := validateShell(shellName); err != nil {
 		return nil, err
 	}
@@ -44,14 +44,25 @@ func LockAndUnset(ctx context.Context, shellName string) ([]string, error) {
 	}
 	// Setting a runtime guard also covers providers without session tokens.
 	fmt.Print(assignment(lockedVariable, "1", shellName))
-	for _, name := range []string{stateVariable, "BW_SESSION", "OP_SESSION", "OP_SERVICE_ACCOUNT_TOKEN", "_BWENV_LOGIN_REQUIRED", "_bwenv_active_root", "_bwenv_attempted_root", "_bwenv_attempted_session"} {
+	for _, name := range []string{stateVariable, "BW_SESSION", "OP_SESSION", "OP_SERVICE_ACCOUNT_TOKEN", "_BWENV_LOGIN_REQUIRED", manifestVariable, "_bwenv_active_root", "_bwenv_attempted_root", "_bwenv_attempted_session"} {
 		fmt.Print(unassignment(name, shellName))
 	}
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(name, "OP_SESSION_") && validName(name) {
+		if strings.HasPrefix(environmentKey(name), "OP_SESSION_") && shell.SanitizeKey(name) == name {
 			fmt.Print(unassignment(name, shellName))
 		}
 	}
-	return names, errors.Join(cleanupErr, session.LockAll(ctx))
+	return names, cleanupErr
+}
+
+// LogoutProviders retains the legacy provider-wide operation.
+func LogoutProviders(ctx context.Context) error { return session.LockAll(ctx) }
+
+func LogoutAndUnset(ctx context.Context, shellName string) ([]string, error) {
+	if err := validateShell(shellName); err != nil {
+		return nil, err
+	}
+	names, err := LockAndUnset(ctx, shellName)
+	return names, errors.Join(err, LogoutProviders(ctx))
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/s1ks1/bwenv/v3/internal/config"
 	"github.com/s1ks1/bwenv/v3/internal/provider"
 )
 
@@ -103,6 +104,7 @@ func (m ProviderPickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // with the current selection highlighted, and a help bar at the bottom.
 func (m ProviderPickerModel) View() string {
 	var b strings.Builder
+	cfg, _ := config.Load()
 
 	// Title section.
 	title := lipgloss.NewStyle().
@@ -129,9 +131,9 @@ func (m ProviderPickerModel) View() string {
 				Render(p.Name())
 
 			if isAvailable {
-				line = fmt.Sprintf("  %s %s  %s", Arrow, name, availableBadge())
+				line = fmt.Sprintf("%s%s  %s", selectionPrefix(cfg, true), name, availableBadge())
 			} else {
-				line = fmt.Sprintf("  %s %s  %s", Arrow, name, unavailableBadge(p.CLICommand()))
+				line = fmt.Sprintf("%s%s  %s", selectionPrefix(cfg, true), name, unavailableBadge(p.CLICommand()))
 			}
 
 			// Show description below the selected item.
@@ -151,9 +153,9 @@ func (m ProviderPickerModel) View() string {
 				Render(p.Name())
 
 			if isAvailable {
-				line = fmt.Sprintf("    %s  %s", name, availableBadge())
+				line = fmt.Sprintf("%s%s  %s", selectionPrefix(cfg, false), name, availableBadge())
 			} else {
-				line = fmt.Sprintf("    %s  %s", name, unavailableBadge(p.CLICommand()))
+				line = fmt.Sprintf("%s%s  %s", selectionPrefix(cfg, false), name, unavailableBadge(p.CLICommand()))
 			}
 
 			b.WriteString(line)
@@ -169,7 +171,7 @@ func (m ProviderPickerModel) View() string {
 
 	// Help bar at the bottom.
 	b.WriteString("\n")
-	b.WriteString(helpBar("↑/↓", "navigate", "enter", "select", "esc", "cancel"))
+	b.WriteString(helpBar("up/down", "navigate", "enter", "select", "esc", "cancel"))
 
 	return b.String()
 }
@@ -188,18 +190,18 @@ func (m ProviderPickerModel) Cancelled() bool {
 func availableBadge() string {
 	return lipgloss.NewStyle().
 		Foreground(ColorSuccess).
-		Render(E("✅", "[OK]") + " installed")
+		Render(iconPrefix("success") + "installed")
 }
 
 // unavailableBadge returns a small red "not installed" tag with the CLI command name.
 func unavailableBadge(cliCmd string) string {
 	return lipgloss.NewStyle().
 		Foreground(ColorError).
-		Render(fmt.Sprintf("%s '%s' not found", E("❌", "[X]"), cliCmd))
+		Render(fmt.Sprintf("%s'%s' not found", iconPrefix("error"), cliCmd))
 }
 
 // helpBar formats a row of key binding hints for the bottom of the TUI.
-// It accepts alternating key/description pairs, e.g. helpBar("↑/↓", "navigate", "enter", "select").
+// It accepts alternating key/description pairs, e.g. helpBar("up/down", "navigate", "enter", "select").
 func helpBar(pairs ...string) string {
 	var parts []string
 	for i := 0; i+1 < len(pairs); i += 2 {
@@ -210,5 +212,5 @@ func helpBar(pairs ...string) string {
 	return lipgloss.NewStyle().
 		Foreground(ColorMuted).
 		PaddingLeft(2).
-		Render(strings.Join(parts, "  •  "))
+		Render(strings.Join(parts, "  |  "))
 }

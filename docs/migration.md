@@ -20,6 +20,22 @@ The metadata schema remains `version = 1`. It is separate from the application
 major version. To change a project's backend, follow [switching hooks](activation.md#switching-an-existing-project).
 Changing the global default applies to new projects only.
 
+### Updated workflow and shell integration
+
+Re-run `bwenv init` and source the RC path it prints to update recognized older
+wrappers. Keep the intended source and item selection. Existing custom RC code
+is preserved; follow any manual integration instruction reported by setup.
+
+Native/mise projects need local approval for their canonical path and source.
+Setup grants that approval; otherwise review the project and run `bwenv allow`
+before `bwenv login`. Login authenticates without granting approval.
+
+Use `bwenv lock` for the current shell. The deprecated `logout` command retains
+provider-wide signout. After loading through the updated integration, `bwenv list`
+shows active names without fetching or displaying values. Missing preferences
+use Nordic/detailed defaults. Saved detail choices stay unchanged.
+Use `bwenv config` to select a theme, icon style and output detail.
+
 ## Legacy generated `.envrc` without canonical metadata
 
 From the legacy project root, preview first:

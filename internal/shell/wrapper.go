@@ -36,6 +36,10 @@ const wrapperBashZsh = `
 # bwenv shell wrapper — enables seamless secret management
 # Commands like allow/disallow/remove/login/lock modify your shell environment directly.
 bwenv() {
+  # Help is text, never shell code.
+  case " $* " in
+    *" --help "*|*" -h "*) command bwenv "$@"; return $? ;;
+  esac
   case "${1:-}" in` + lockWrapperPOSIX + `
     allow|disallow|deny|remove|clean|export|load|login|auth|activate|deactivate|refresh)
       local _bwenv_out
@@ -64,6 +68,10 @@ const lockWrapperFish = `
 const wrapperFish = `
 # bwenv shell wrapper — enables seamless secret management
 function bwenv
+  if contains -- --help $argv; or contains -- -h $argv
+    command bwenv $argv
+    return $status
+  end
   switch $argv[1]` + lockWrapperFish + `
     case allow disallow deny remove clean export load login auth activate deactivate refresh
       set -l _out "$(command bwenv $argv)"
@@ -128,6 +136,9 @@ func InstallWrapper() (modified bool, filePath string, err error) {
 	}
 
 	displayPath := ShortenHomePath(rcPath)
+	if CurrentName() == "powershell" {
+		return installPowerShellWrapper(rcPath, displayPath)
+	}
 
 	content, err := os.ReadFile(rcPath)
 	if err != nil && !os.IsNotExist(err) {
@@ -135,7 +146,7 @@ func InstallWrapper() (modified bool, filePath string, err error) {
 	}
 
 	notice := loginNoticePOSIX
-	if filepath.Base(os.Getenv("SHELL")) == "fish" {
+	if CurrentName() == "fish" {
 		notice = loginNoticeFish
 	}
 	if strings.Contains(string(content), wrapperMarker) || strings.Contains(string(content), legacyWrapperMarker) {
@@ -146,6 +157,12 @@ func InstallWrapper() (modified bool, filePath string, err error) {
 		}
 		if !strings.Contains(updated, "    case lock logout") {
 			updated = strings.Replace(updated, "  switch $argv[1]\n    case allow ", "  switch $argv[1]"+lockWrapperFish+"    case allow ", 1)
+		}
+		if !strings.Contains(updated, "# Help is text") {
+			updated = strings.Replace(updated, "bwenv() {\n", "bwenv() {\n  # Help is text, never shell code.\n  case \" $* \" in\n    *\" --help \"*|*\" -h \"*) command bwenv \"$@\"; return $? ;;\n  esac\n", 1)
+		}
+		if !strings.Contains(updated, "if contains -- --help $argv") {
+			updated = strings.Replace(updated, "function bwenv\n", "function bwenv\n  if contains -- --help $argv; or contains -- -h $argv\n    command bwenv $argv\n    return $status\n  end\n", 1)
 		}
 		updated = strings.ReplaceAll(updated, "set -l _out (command bwenv $argv | string collect)", `set -l _out "$(command bwenv $argv)"`)
 		for _, old := range []string{
@@ -171,7 +188,7 @@ func InstallWrapper() (modified bool, filePath string, err error) {
 	}
 
 	wrapper := wrapperBashZsh
-	if filepath.Base(os.Getenv("SHELL")) == "fish" {
+	if CurrentName() == "fish" {
 		wrapper = wrapperFish
 	}
 

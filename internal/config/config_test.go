@@ -31,7 +31,7 @@ func TestLoadReturnsDefaultsWhenNoFile(t *testing.T) {
 
 func TestSaveThenLoadRoundTrips(t *testing.T) {
 	path := isolateConfig(t)
-	want := Config{ActivationMode: "shell", ShowEmoji: false, ShowDirenvOutput: true, ShowExportSummary: false}
+	want := Config{IconStyle: "unicode", Theme: "nordic", OutputDetail: "normal", ActivationMode: "shell", ShowEmoji: false, ShowDirenvOutput: true, ShowExportSummary: false}
 
 	if err := Save(want); err != nil {
 		t.Fatalf("Save() error: %v", err)
@@ -84,24 +84,6 @@ func TestResetRestoresDefaults(t *testing.T) {
 	}
 }
 
-func TestEmojiHonoursPreference(t *testing.T) {
-	isolateConfig(t)
-
-	if err := Save(Config{ShowEmoji: false}); err != nil {
-		t.Fatalf("Save() error: %v", err)
-	}
-	if got := Emoji("lock", "[lock]"); got != "[lock]" {
-		t.Fatalf("Emoji() with ShowEmoji=false = %q, want the fallback", got)
-	}
-
-	if err := Save(Config{ShowEmoji: true}); err != nil {
-		t.Fatalf("Save() error: %v", err)
-	}
-	if got := Emoji("lock", "[lock]"); got != "lock" {
-		t.Fatalf("Emoji() with ShowEmoji=true = %q, want the emoji", got)
-	}
-}
-
 func TestLegacyConfigGetsNativeDefaultAndRejectsUnknownMode(t *testing.T) {
 	path := isolateConfig(t)
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -111,7 +93,7 @@ func TestLegacyConfigGetsNativeDefaultAndRejectsUnknownMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := Load()
-	if err != nil || cfg.ActivationMode != "shell" || cfg.ShowEmoji {
+	if err != nil || cfg.ActivationMode != "shell" || cfg.ShowEmoji || cfg.Theme != "nordic" || cfg.OutputDetail != "detailed" {
 		t.Fatalf("legacy preferences: %+v, %v", cfg, err)
 	}
 	for _, mode := range []string{"shell", "direnv", "mise"} {
@@ -128,5 +110,69 @@ func TestLegacyConfigGetsNativeDefaultAndRejectsUnknownMode(t *testing.T) {
 	cfg.ActivationMode = "unknown"
 	if err := Save(cfg); err == nil {
 		t.Fatal("unknown hook accepted")
+	}
+}
+
+func TestAppearancePreferencesPreserveLegacyFlagsAndRejectInvalidValues(t *testing.T) {
+	path := isolateConfig(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"show_export_summary":false,"show_direnv_output":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil || cfg.ShowExportSummary || !cfg.ShowDirenvOutput || cfg.Theme != "nordic" || cfg.OutputDetail != "detailed" {
+		t.Fatalf("legacy preferences: %+v, %v", cfg, err)
+	}
+	cfg.Theme, cfg.OutputDetail = "dracula", "quiet"
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load()
+	if err != nil || got != cfg {
+		t.Fatalf("appearance preferences: %+v, %v", got, err)
+	}
+	for _, data := range []string{`{"theme":"unknown"}`, `{"output_detail":"unknown"}`} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		Invalidate()
+		if _, err := Load(); err == nil {
+			t.Fatalf("accepted invalid preferences: %s", data)
+		}
+	}
+}
+
+func TestDefaultDetailAndSavedPresentation(t *testing.T) {
+	isolateConfig(t)
+	if cfg := DefaultConfig(); cfg.OutputDetail != "detailed" || cfg.IconStyle != "unicode" {
+		t.Fatalf("defaults: %+v", cfg)
+	}
+	for _, detail := range []string{"quiet", "normal", "detailed"} {
+		for _, style := range []string{"unicode", "emoji", "nerd", "none"} {
+			cfg := DefaultConfig()
+			cfg.OutputDetail, cfg.IconStyle = detail, style
+			if err := Save(cfg); err != nil {
+				t.Fatal(err)
+			}
+			Invalidate()
+			got, err := Load()
+			if err != nil || got != cfg {
+				t.Fatalf("saved preferences changed: %+v, %v", got, err)
+			}
+			if (got.Icon("lock") == "") != (detail == "quiet" || style == "none") {
+				t.Fatalf("incorrect icon opt-out: %+v", got)
+			}
+		}
+	}
+	cfg := DefaultConfig()
+	cfg.IconStyle = "unknown"
+	if err := Save(cfg); err == nil {
+		t.Fatal("unknown icon style accepted")
+	}
+	cfg.IconStyle, cfg.ShowEmoji = "nerd", false
+	if cfg.Icon("lock") != "" {
+		t.Fatal("legacy icon opt-out lost")
 	}
 }
