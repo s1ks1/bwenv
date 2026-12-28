@@ -38,6 +38,7 @@ jobs:
           test -n "$HOMEBREW_TOKEN" || { echo 'Set HOMEBREW_TAP_TOKEN in the release environment'; exit 1; }
           test -n "$SCOOP_TOKEN" || { echo 'Set SCOOP_BUCKET_TOKEN in the release environment'; exit 1; }
       - name: Download and verify the latest published stable release
+        id: packages
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -45,24 +46,28 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v3\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$RELEASE_TAG"
           git merge-base --is-ancestor "$RELEASE_TAG" origin/main
-          mkdir assets
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir assets
-          python3 scripts/verify-release.py assets
+          ASSET_DIR="$(mktemp -d "$RUNNER_TEMP/bwenv-release-assets.XXXXXX")"
+          MANIFEST_DIR="$(mktemp -d "$RUNNER_TEMP/bwenv-release-manifests.XXXXXX")"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$ASSET_DIR"
+          python3 scripts/verify-release.py "$ASSET_DIR"
           SOURCE_SHA="$(git rev-list -n 1 "$RELEASE_TAG")"
-          for asset in assets/*; do
+          for asset in "$ASSET_DIR"/*; do
             gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
               --source-ref "refs/tags/$RELEASE_TAG" --source-digest "$SOURCE_SHA" \
               --deny-self-hosted-runners
           done
-          python3 scripts/package-manifests.py generate assets "$RELEASE_TAG" manifests
+          python3 scripts/package-manifests.py generate "$ASSET_DIR" "$RELEASE_TAG" "$MANIFEST_DIR"
+          echo "manifests=$MANIFEST_DIR" >> "$GITHUB_OUTPUT"
       - name: Update Homebrew tap
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: python3 scripts/package-manifests.py publish homebrew manifests "$RELEASE_TAG"
+          MANIFEST_DIR: ${{ steps.packages.outputs.manifests }}
+        run: python3 scripts/package-manifests.py publish homebrew "$MANIFEST_DIR" "$RELEASE_TAG"
       - name: Update Scoop bucket
         env:
           GH_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: python3 scripts/package-manifests.py publish scoop manifests "$RELEASE_TAG"
+          MANIFEST_DIR: ${{ steps.packages.outputs.manifests }}
+        run: python3 scripts/package-manifests.py publish scoop "$MANIFEST_DIR" "$RELEASE_TAG"
